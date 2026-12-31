@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { getProjectOverview } from '../api/project';
 import { getBlockTree } from '../api/blocks';
+import { isApiFailure } from '../api/errors';
 import { getTagTables, getUdts, getWatchTables } from '../api/tags';
 import { BlockTreeNode, ProjectOverview } from '../api/types';
 import { log, logError } from '../views/outputChannel';
@@ -13,7 +14,8 @@ export type TreeNodeType =
     | 'tagTable'
     | 'udt'
     | 'watchTable'
-    | 'loading';
+    | 'loading'
+    | 'empty';
 
 export interface TiaTreeItem {
     type: TreeNodeType;
@@ -46,7 +48,6 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
     private blockTreeCache = new Map<string, BlockTreeNode[]>();
     private iconsDir: string | undefined;
     private busyMessage: string | null = null;
-    private _authenticated = false;
     private treeView?: vscode.TreeView<TiaTreeItem>;
 
     /** Store the TreeView reference for reveal operations */
@@ -76,11 +77,11 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
         // Blocks, UDTs, tag tables, watch tables: parent is their section
         if (element.deviceName) {
             const sectionMap: Record<string, { label: string; kind: string }> = {
-                block: { label: 'Program Blocks', kind: 'blocks' },
-                folder: { label: 'Program Blocks', kind: 'blocks' },
-                tagTable: { label: 'Tag Tables', kind: 'tagTables' },
-                udt: { label: 'UDTs', kind: 'udts' },
-                watchTable: { label: 'Watch Tables', kind: 'watchTables' },
+                block: { label: vscode.l10n.t('Program Blocks'), kind: 'blocks' },
+                folder: { label: vscode.l10n.t('Program Blocks'), kind: 'blocks' },
+                tagTable: { label: vscode.l10n.t('Tag Tables'), kind: 'tagTables' },
+                udt: { label: vscode.l10n.t('UDTs'), kind: 'udts' },
+                watchTable: { label: vscode.l10n.t('Watch Tables'), kind: 'watchTables' },
             };
             const sec = sectionMap[element.type];
             if (sec) {
@@ -105,12 +106,6 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
         return this.projectData;
     }
 
-    /** Update authenticated state — tree won't load data until true */
-    setAuthenticated(value: boolean): void {
-        this._authenticated = value;
-        this._onDidChangeTreeData.fire(undefined);
-    }
-
     private _connected = false;
 
     /** Update connected state — tree returns empty when disconnected */
@@ -126,7 +121,6 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
     /** Pre-populate project data from an already-fetched overview (avoids double API call on connect) */
     preloadProjectData(overview: ProjectOverview): void {
         this.projectData = overview;
-        this._authenticated = true; // Server is reachable and API key is valid — unblock the tree
     }
 
     refresh(): void {
@@ -135,13 +129,26 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
         this._onDidChangeTreeData.fire(undefined);
     }
 
+    /** Replaces the whole explorer by one waiting line until {@link clearBusy}. */
     setBusy(message: string): void {
         this.busyMessage = message;
         this._onDidChangeTreeData.fire(undefined);
     }
 
-    clearBusy(): void {
+    /**
+     * Ends the waiting line and draws the project again; without the redraw it would stay after a cancel or a failure.
+     * @param forgetProject true when the project shown before the wait is no longer the open one. It is forgotten here,
+     * with a single change event: VS Code serves two close events separately, so calling {@link refresh} as well would
+     * load the project and activate everything twice.
+     */
+    clearBusy(forgetProject = false): void {
+        if (this.busyMessage === null) { return; }
         this.busyMessage = null;
+        if (forgetProject) {
+            this.projectData = null;
+            this.blockTreeCache.clear();
+        }
+        this._onDidChangeTreeData.fire(undefined);
     }
 
     getTreeItem(element: TiaTreeItem): vscode.TreeItem {
@@ -160,7 +167,7 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
         switch (element.type) {
             case 'loading':
                 item.iconPath = new vscode.ThemeIcon('loading~spin');
-                item.description = 'Please wait...';
+                item.description = vscode.l10n.t('Please wait...');
                 break;
             case 'project':
                 item.iconPath = new vscode.ThemeIcon('project');
@@ -258,8 +265,8 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
             }];
         }
 
-        // Don't try to load if not authenticated or disconnected — let welcome view show
-        if (!this._authenticated || !this._connected) {
+        // Nothing is loaded before T-IA Connect accepted the connection: the welcome view shows the next step.
+        if (!this._connected) {
             return [];
         }
 
@@ -279,8 +286,7 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
                 label: this.projectData.Name,
             }];
         } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            if (/not connected|not available|aucun projet|no project/i.test(msg)) {
+            if (isApiFailure(err, 'noProject')) {
                 log('No project open in TIA Portal.');
             } else {
                 logError('Failed to load project', err);
@@ -304,32 +310,43 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
         return [
             {
                 type: 'section',
-                label: 'Program Blocks',
+                label: vscode.l10n.t('Program Blocks'),
                 deviceName,
                 sectionKind: 'blocks',
             },
             {
                 type: 'section',
-                label: 'Tag Tables',
+                label: vscode.l10n.t('Tag Tables'),
                 deviceName,
                 sectionKind: 'tagTables',
             },
             {
                 type: 'section',
-                label: 'UDTs',
+                label: vscode.l10n.t('UDTs'),
                 deviceName,
                 sectionKind: 'udts',
             },
             {
                 type: 'section',
-                label: 'Watch Tables',
+                label: vscode.l10n.t('Watch Tables'),
                 deviceName,
                 sectionKind: 'watchTables',
             },
         ];
     }
 
+    /**
+     * Items of one section of a device. An empty one says so in one line, otherwise it looks like a click without effect.
+     * A list that could not be read stays without line, since it may not be empty; the reason is in the output.
+     */
     private async getSectionChildren(section: TiaTreeItem): Promise<TiaTreeItem[]> {
+        const items = await this.loadSection(section);
+        if (!items) { return []; }
+        return items.length ? items : [{ type: 'empty', label: vscode.l10n.t('Nothing here yet') }];
+    }
+
+    /** Reads the items of one section from T-IA Connect; undefined when they could not be read. */
+    private async loadSection(section: TiaTreeItem): Promise<TiaTreeItem[] | undefined> {
         const deviceName = section.deviceName!;
         switch (section.sectionKind) {
             case 'blocks':
@@ -347,7 +364,8 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
 
     // ─── Program Blocks ─────────────────────────────────────────────
 
-    private async getBlockTreeChildren(deviceName: string): Promise<TiaTreeItem[]> {
+    /** Program blocks and their folders of a device; undefined when T-IA Connect could not list them, the reason being logged. */
+    private async getBlockTreeChildren(deviceName: string): Promise<TiaTreeItem[] | undefined> {
         try {
             if (!this.blockTreeCache.has(deviceName)) {
                 const tree = await getBlockTree(deviceName);
@@ -357,7 +375,7 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
             return tree.map(node => this.convertBlockNode(node, deviceName));
         } catch (err) {
             logError(`Failed to load blocks for ${deviceName}`, err);
-            return [];
+            return undefined;
         }
     }
 
@@ -431,15 +449,15 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
 
         for (const dev of this.projectData.Devices) {
             const udts = await this.getUdtNodes(dev.Name);
-            const udt = udts.find(u => u.label === name);
+            const udt = udts?.find(u => u.label === name);
             if (udt) { return udt; }
 
             const tags = await this.getTagTableNodes(dev.Name);
-            const tag = tags.find(t => t.label === name);
+            const tag = tags?.find(t => t.label === name);
             if (tag) { return tag; }
 
             const watches = await this.getWatchTableNodes(dev.Name);
-            const watch = watches.find(w => w.label === name);
+            const watch = watches?.find(w => w.label === name);
             if (watch) { return watch; }
         }
         return undefined;
@@ -462,7 +480,8 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
 
     // ─── Tag Tables ─────────────────────────────────────────────────
 
-    private async getTagTableNodes(deviceName: string): Promise<TiaTreeItem[]> {
+    /** Tag tables of a device; undefined when T-IA Connect could not list them, the reason being logged. */
+    private async getTagTableNodes(deviceName: string): Promise<TiaTreeItem[] | undefined> {
         try {
             const tables = await getTagTables(deviceName);
             return tables.map(t => ({
@@ -473,13 +492,14 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
             }));
         } catch (err) {
             logError(`Failed to load tag tables for ${deviceName}`, err);
-            return [];
+            return undefined;
         }
     }
 
     // ─── UDTs ───────────────────────────────────────────────────────
 
-    private async getUdtNodes(deviceName: string): Promise<TiaTreeItem[]> {
+    /** Data types of a device; undefined when T-IA Connect could not list them, the reason being logged. */
+    private async getUdtNodes(deviceName: string): Promise<TiaTreeItem[] | undefined> {
         try {
             const udts = await getUdts(deviceName);
             return udts.map(u => ({
@@ -491,13 +511,14 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
             }));
         } catch (err) {
             logError(`Failed to load UDTs for ${deviceName}`, err);
-            return [];
+            return undefined;
         }
     }
 
     // ─── Watch Tables ─────────────────────────────────────────────────
 
-    private async getWatchTableNodes(deviceName: string): Promise<TiaTreeItem[]> {
+    /** Watch tables of a device; undefined when T-IA Connect could not list them, the reason being logged. */
+    private async getWatchTableNodes(deviceName: string): Promise<TiaTreeItem[] | undefined> {
         try {
             const tables = await getWatchTables(deviceName);
             return tables.map(t => ({
@@ -508,7 +529,7 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<TiaTreeItem>
             }));
         } catch (err) {
             logError(`Failed to load watch tables for ${deviceName}`, err);
-            return [];
+            return undefined;
         }
     }
 

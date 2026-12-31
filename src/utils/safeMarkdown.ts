@@ -1,3 +1,8 @@
+/** Names following the usual block prefixes, accents included; the lookbehind keeps MYFB_1 whole. */
+const BLOCK_NAME_PATTERN = /(?<![\p{L}\p{N}_])(?:FB|FC|OB|DB|UDT)_[\p{L}\p{N}_]+/gu;
+/** Bullet or number, then the text of the item. */
+const LIST_ITEM_PATTERN = /^\s*([-*]|\d+\.)\s+(.*)$/;
+const TABLE_SEPARATOR_PATTERN = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const LINK_PATTERN = /\[([^\]]+)]\(([^)]+)\)/g;
 
 export function escapeHtml(value: string): string {
@@ -25,13 +30,33 @@ function renderTextFormatting(value: string): string {
         .replace(/\*([^*]+)\*/g, '<em>$1</em>');
 }
 
+/**
+ * Same as renderTextFormatting, plus a link on every block name; a click asks the extension to open that block.
+ * The name holds only letters, digits and underscores, so it cannot leave its attribute. Names are
+ * set aside while the formatting is applied: underscores are left alone and a code span around a name survives.
+ */
+function renderTextWithBlockLinks(value: string): string {
+    let result = '';
+    let cursor = 0;
+    const names: string[] = [];
+    const marked = value.replace(/\uE000/g, '').replace(BLOCK_NAME_PATTERN, name => `\uE000${names.push(name) - 1}\uE000`);
+    const html = renderTextFormatting(marked);
+    for (const match of html.matchAll(/\uE000(\d+)\uE000/g)) {
+        const name = names[Number(match[1])];
+        result += html.slice(cursor, match.index) + `<a class="block-link" href="#" data-block="${name}">${name}</a>`;
+        cursor = (match.index ?? 0) + match[0].length;
+    }
+    return result + html.slice(cursor);
+}
+
+/** Renders one line of text: web links, block names, bold, italic and code. A link label holds no other link. */
 function renderInline(value: string): string {
     let result = '';
     let cursor = 0;
     LINK_PATTERN.lastIndex = 0;
     for (const match of value.matchAll(LINK_PATTERN)) {
         const index = match.index ?? 0;
-        result += renderTextFormatting(value.slice(cursor, index));
+        result += renderTextWithBlockLinks(value.slice(cursor, index));
         const label = renderTextFormatting(match[1]);
         const url = match[2];
         result += isAllowedHttpUrl(url)
@@ -39,17 +64,26 @@ function renderInline(value: string): string {
             : label;
         cursor = index + match[0].length;
     }
-    return result + renderTextFormatting(value.slice(cursor));
+    return result + renderTextWithBlockLinks(value.slice(cursor));
 }
 
-/** Minimal Markdown renderer whose output contains only a fixed HTML allowlist. */
+/** Splits one table line into rendered cells; the outer bars are optional. */
+function renderCells(line: string, tag: 'th' | 'td'): string {
+    return line.trim().replace(/^\||\|$/g, '').split('|').map(cell => `<${tag}>${renderInline(cell.trim())}</${tag}>`).join('');
+}
+
+/**
+ * Minimal Markdown renderer whose output contains only a fixed HTML allowlist: headings, paragraphs, lists, tables,
+ * rules, code, emphasis, web links and block links. Everything else is escaped.
+ */
 export function renderSafeMarkdown(value: string): string {
     const lines = value.split(/\r?\n/);
     const output: string[] = [];
     let inCode = false;
     let codeLines: string[] = [];
 
-    for (const line of lines) {
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index];
         if (line.trimStart().startsWith('```')) {
             if (inCode) {
                 output.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
@@ -67,8 +101,27 @@ export function renderSafeMarkdown(value: string): string {
         if (heading) {
             const level = heading[1].length;
             output.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
-        } else if (/^\s*[-*]\s+/.test(line)) {
-            output.push(`<p>• ${renderInline(line.replace(/^\s*[-*]\s+/, ''))}</p>`);
+        } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+            output.push('<hr>');
+        } else if (LIST_ITEM_PATTERN.test(line)) {
+            const first = /^\s*(\d+)\./.exec(line);
+            const items: string[] = [];
+            // One list per kind: a bullet after a numbered item starts another list.
+            for (; index < lines.length; index++) {
+                const item = LIST_ITEM_PATTERN.exec(lines[index]);
+                if (!item || /\d/.test(item[1]) !== Boolean(first)) { break; }
+                items.push(`<li>${renderInline(item[2])}</li>`);
+            }
+            index--;
+            output.push(first ? `<ol start="${Number(first[1])}">${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
+        } else if (line.includes('|') && lines[index + 1]?.includes('|') && TABLE_SEPARATOR_PATTERN.test(lines[index + 1])) {
+            const rows: string[] = [];
+            const header = renderCells(line, 'th');
+            for (index += 2; index < lines.length && lines[index].includes('|'); index++) {
+                rows.push(`<tr>${renderCells(lines[index], 'td')}</tr>`);
+            }
+            index--;
+            output.push(`<table><thead><tr>${header}</tr></thead><tbody>${rows.join('')}</tbody></table>`);
         } else if (line === '') {
             output.push('<br>');
         } else {

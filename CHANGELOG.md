@@ -2,19 +2,68 @@
 
 All notable changes to the T-IA Connect for VS Code extension will be documented in this file.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-31
+
+**This version links VS Code directly to T-IA Connect.** There is no website sign-in in VS Code any more: you copy the API key from T-IA Connect, you paste it once, and your project appears. It needs T-IA Connect 3.0 or later.
+
+If you already use the extension, the key already stored in VS Code is kept. If VS Code asks for a key, choose **Enter API Key** in the T-IA Connect panel.
+
+### Added
+- A first-run guide in four steps. The panel always shows the next step.
+- Seven more display languages, after English and French: German, Spanish, Italian, Polish, Brazilian Portuguese, Russian and Simplified Chinese. Any other VS Code language shows English.
+- **T-IA Connect: Diagnostic** prepares a report without your key, ready to paste in a support request.
+- PLC tests also appear in the Test view of VS Code.
 
 ### Changed
-- Consolidate VCS into VS Code's native Source Control view and remove the duplicate custom VCS TreeView.
-- Make the native SCM provider the single owner of license checks, refresh, export preview, and scheduled auto-export.
-- Add a coordinated release plan and dry-run gate for the Extension, Desktop, and Website/WebSetup v2 candidates.
-- Require exact package, lockfile, changelog, tag, Desktop, Website, blocker, worktree, and Marketplace asset validation before release.
-- Produce an inspected, versioned VSIX artifact and SHA-256 checksum before any tag can create a GitHub Release.
+- Versions also appear in the Source Control view of VS Code. Both lists always show the same changes.
+- New Overview page: one card per device with its order number, firmware and blocks by type, and buttons to ask the Copilot, create a block, compile and export. A click opens a tag table or a data type.
+- The Overview, the Copilot panel and the Activity Bar show the current T-IA Connect logo.
+- The T-IA Copilot panel is on the right (VS Code 1.106 or later). It opens the first time, then VS Code keeps your choice. With an older VS Code, it is in the Explorer.
+- **Run All PLC Tests** runs only the PLC tests, no longer the tests of your other extensions.
+- When the open project has unsaved changes, the extension asks what to do before it switches to another project.
+- Importing tags no longer replaces existing tags without your approval.
+- An AI action that changes your project shows the real result, and the reason given by TIA Portal when it is refused.
+- An AI action asks for your approval before it saves the project, runs the PLC tests, or goes online or offline.
+- In a folder you have not trusted, nothing is linked to T-IA Connect.
+- Commands that work on an item of the project are offered by a right-click on that item, and no longer in the command palette, where they failed.
+- The extension sends no usage statistics.
 
 ### Fixed
-- Stop all VCS refresh/export timers and cancel active export polling on disconnect.
-- Treat both `Removed` and `Deleted` backend statuses as removed SCM resources.
-- Preserve commit messages exactly as entered while still rejecting whitespace-only messages.
+- Functions that failed with T-IA Connect 3.0 work again.
+- GitHub Copilot can use the T-IA Connect tools again. The recent versions of VS Code offered them, then refused every call.
+- A block that does not compile shows the reason given by TIA Portal.
+- A project that fails to open is no longer announced as opened.
+- A project or an archive opens from VS Code even when no project is open in T-IA Connect.
+- A new STL block is created.
+- A PLC test shows its steps when you expand it.
+- A block imported from an SCL file appears at once in the project.
+- Saving an STL block or importing an STL file now says that T-IA Connect cannot do it yet. TIA Portal used to refuse the text with errors that made no sense. STL blocks are read and created from VS Code, and edited in TIA Portal.
+- An SCL call written on several lines is no longer underlined as an error.
+- **Detect Orphaned Elements** finds a block deleted in TIA Portal since the last version.
+- The question before a hardware import tells what TIA Portal really does: it keeps your devices.
+- An export proposes your folder, no longer the root of the disk.
+- The number of warnings after compiling a block is the one of TIA Portal.
+- When T-IA Connect is too old for a function, VS Code says so instead of showing "HTTP 404".
+- A block whose name contains a slash (/) cannot be opened from VS Code yet: the message says so and what to do.
+- When TIA Portal refuses a block you save, the faulty line is marked in the editor.
+- A pipeline created from a template asks for the values the template needs.
+- A pipeline that fails is announced as failed, with the reason.
+- In the LAD and FBD view, the names of the pins and variables are shown in full and no longer cross the wires.
+- A project opened from VS Code is loaded once. If it cannot be opened, the closed project is no longer shown.
+- Source files saved by Windows programs are accepted when you import them.
+- Saving a block keeps it in front, and a double-click opens a single tab, for a block as for a tag table, a UDT, a watch table or cross-references.
+- The Overview tab takes the name of the project it shows when you switch to another project.
+- The waiting line disappears after a cancellation or a failure.
+- When the project is closed in T-IA Connect, the panel offers to open one.
+- The `.tia-temp` folder is only created when a block is opened.
+- After a switch to another project, a block with the same name shows the code of the open project. A tab left from another project is never sent to the open one.
+- A deleted block is shown as deleted in the Source Control view, and a commit message is kept exactly as you typed it.
+- Version refreshes and exports stop as soon as you disconnect.
+
+### Removed
+- The `@tia` name in GitHub Copilot Chat. Ask your question directly in agent mode: Copilot calls the T-IA Connect tools itself.
+- Website sign-in and sign-out in VS Code.
+- HMI file commands that T-IA Connect 3.0 does not serve.
 
 ## [1.0.3] - 2026-07-18
 

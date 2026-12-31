@@ -5,8 +5,15 @@
  */
 
 // ─── Constants ──────────────────────────────────────────────────────
+/** Smallest column width and row height; a column or a row grows with the names and the pins it holds. */
 const CELL_W = 180;
 const ROW_H = 165;
+/** Distance between the left edge of a column and the centre of its symbols, when no name needs more. */
+const SYMBOL_X = 75;
+/** Free space kept around names, so that none touches a wire or its neighbour. */
+const GAP = 8;
+/** Room for one character, in em. Consolas needs 0.55; the monospace fonts used where it is missing need up to 0.62. */
+const CHAR_EM = 0.62;
 const WIRE_Y = 60;
 const WIRE_THICKNESS = 1.5;
 const RAIL_WIDTH = 2;
@@ -32,24 +39,38 @@ const C_HEADER_BG = '#252526';
 const C_TITLE = '#CCCCCC';
 const C_NETWORK_NUM = '#808080';
 
-const OUTPUT_TYPES = new Set(['Coil', 'SCoil', 'RCoil']);
 const IMPLICIT_GATES = new Set(['O', 'A']);
-const BOX_TYPES = new Set([
-    'Move', 'Add', 'Sub', 'Mul', 'Div', 'Mod',
-    'CmpEq', 'CmpNe', 'CmpGt', 'CmpGe', 'CmpLt', 'CmpLe',
-    'Eq', 'Ne', 'Gt', 'Ge', 'Lt', 'Le',
-    'TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD',
-    'R_TRIG', 'F_TRIG', 'SR', 'RS',
-    'And', 'Or', 'Xor', 'Not',
-    'Shl', 'Shr', 'Rol', 'Ror',
-    'Sqrt', 'Abs', 'Ln', 'Log', 'Exp', 'Sin', 'Cos', 'Tan',
-    'Convert', 'RoundInt', 'Trunc', 'Scale', 'Norm',
-    'Concat', 'Left', 'Right', 'Mid', 'Len',
-    'Call',
-]);
+/** Names TIA Portal gives to instructions that this module draws under another one. */
+const TIA_NAMES: Record<string, string> = { Sr: 'SR', Rs: 'RS' };
 
+/**
+ * Reads the type of a contact or of a coil, null for any other instruction. TIA Portal builds these names from the symbol
+ * and a mark, "PContact" or "SCoil"; T-IA Connect also writes "ContactNC". A mark this module does not know is still
+ * given back, so that it can be written in the symbol.
+ */
+function symbolOf(type: string): { kind: 'Contact' | 'Coil'; mark: string } | null {
+    const match = /^([A-Za-z]*?)(Contact|Coil)(NC|P|N)?$/.exec(type);
+    return match && { kind: match[2] as 'Contact' | 'Coil', mark: match[1] || match[3] || '' };
+}
+
+/** Tells whether this type is a coil, which ends its row. */
+function isCoil(type: string): boolean {
+    return symbolOf(type)?.kind === 'Coil';
+}
+
+/**
+ * Instructions that TIA Portal draws without EN nor ENO: the wire of the network ends on their first input and leaves by
+ * their first output. R_TRIG and F_TRIG are not among them: the network enables the box by EN, and CLK carries the signal
+ * to watch. A first pin that bears an operand is not fed by the wire: it keeps its own row, see {@link layoutBox}.
+ */
+const WITHOUT_EN = new Set(['TON', 'TOF', 'TP', 'TONR', 'CTU', 'CTD', 'CTUD', 'SR', 'RS']);
+
+/**
+ * Tells whether this type is drawn as a box, not as a contact, a coil or an implicit gate. An instruction this module does
+ * not know is a box too: an instruction missing from the drawing would show a wrong program.
+ */
 function isBoxType(type: string): boolean {
-    return BOX_TYPES.has(type);
+    return type !== '' && !symbolOf(type) && !IMPLICIT_GATES.has(type);
 }
 
 // ─── Pin Configuration ───────────────────────────────────────────────
@@ -65,6 +86,7 @@ const PIN_CONFIG: Record<string, PinConfig> = {
     'TON':  { in: ['IN', 'PT'],                     out: ['Q', 'ET'],           color: C_BOX_GREEN },
     'TOF':  { in: ['IN', 'PT'],                     out: ['Q', 'ET'],           color: C_BOX_GREEN },
     'TP':   { in: ['IN', 'PT'],                     out: ['Q', 'ET'],           color: C_BOX_GREEN },
+    'TONR': { in: ['IN', 'R', 'PT'],                out: ['Q', 'ET'],           color: C_BOX_GREEN },
     // Counters IEC
     'CTU':  { in: ['CU', 'R', 'PV'],               out: ['Q', 'CV'],           color: C_BOX_GREEN },
     'CTD':  { in: ['CD', 'LD', 'PV'],              out: ['Q', 'CV'],           color: C_BOX_GREEN },
@@ -73,10 +95,10 @@ const PIN_CONFIG: Record<string, PinConfig> = {
     'R_TRIG': { in: ['CLK'],  out: ['Q'], color: C_BOX_GREEN },
     'F_TRIG': { in: ['CLK'],  out: ['Q'], color: C_BOX_GREEN },
     // Flip-flops
-    'SR': { in: ['S', 'R1'],  out: ['Q1'], color: C_BOX_GREEN },
-    'RS': { in: ['R', 'S1'],  out: ['Q1'], color: C_BOX_GREEN },
+    'SR': { in: ['S', 'R1'],  out: ['Q'], color: C_BOX_GREEN },
+    'RS': { in: ['R', 'S1'],  out: ['Q'], color: C_BOX_GREEN },
     // Move / conversion
-    'Move':     { in: ['IN'],           out: ['OUT'],   color: C_BOX_BLUE },
+    'Move':     { in: ['IN'],           out: ['OUT1'],  color: C_BOX_BLUE },
     'Convert':  { in: ['IN'],           out: ['OUT'],   color: C_BOX_BLUE },
     'RoundInt': { in: ['IN'],           out: ['OUT'],   color: C_BOX_BLUE },
     'Trunc':    { in: ['IN'],           out: ['OUT'],   color: C_BOX_BLUE },
@@ -88,7 +110,7 @@ const PIN_CONFIG: Record<string, PinConfig> = {
     'Mul':  { in: ['IN1', 'IN2'], out: ['OUT'], color: C_BOX_BLUE },
     'Div':  { in: ['IN1', 'IN2'], out: ['OUT'], color: C_BOX_BLUE },
     'Mod':  { in: ['IN1', 'IN2'], out: ['OUT'], color: C_BOX_BLUE },
-    // Comparison (no data output — pass/fail via ENO)
+    // Comparison (no data output: the wire itself goes on when it is true)
     'CmpEq': { in: ['IN1', 'IN2'], out: [], label: '==', color: C_BOX_PURPLE },
     'CmpNe': { in: ['IN1', 'IN2'], out: [], label: '<>', color: C_BOX_PURPLE },
     'CmpGt': { in: ['IN1', 'IN2'], out: [], label: '>',  color: C_BOX_PURPLE },
@@ -128,10 +150,15 @@ const PIN_CONFIG: Record<string, PinConfig> = {
     'Len':    { in: ['IN'],            out: ['OUT'], color: C_BOX_TEAL },
 };
 
+/** Smallest width of an instruction box. */
 const FB_BLOCK_W = 112;
-const FB_PIN_H = 26;
+const FB_PIN_H = 22;
 const FB_HEADER_H = 20;
-const FB_INST_H = 14;
+/** Length of the wire between a data pin and its operand. */
+const FB_STUB = 14;
+/** Font sizes of an instruction box. */
+const FB_LABEL_PX = 11;
+const FB_TEXT_PX = 10;
 
 interface LadPart {
     UId: string;
@@ -140,8 +167,12 @@ interface LadPart {
     Negated?: boolean;
     IsGlobal?: boolean;
     BlockName?: string;
+    /** Instance DB, or static member, of a block call, a timer or a counter. */
+    Instance?: string;
     Address?: string;
     Parameters?: Record<string, string>;
+    /** Wired inputs, "en" included; absent from an older T-IA Connect. */
+    Inputs?: { Pin?: string; Operand?: string; FromUId?: string; Powerrail?: boolean }[];
     Row: number;
     Col: number;
 }
@@ -328,8 +359,12 @@ function renderInterface(iface: any[]): string {
 
 // ─── Network Rendering ──────────────────────────────────────────────
 
+/**
+ * Draws one network. Columns and rows are first sized from the names and pins they hold, so that no name is cut and
+ * none crosses a wire; a wide network scrolls. A network without anything to draw says that it is empty.
+ */
 function renderNetwork(net: LadNetwork): string {
-    const rawParts = net.Parts || [];
+    const rawParts = (net.Parts || []).map(p => ({ ...p, Type: TIA_NAMES[p.Type] ?? p.Type }));
     if (rawParts.length === 0) {
         return `<div class="network-container">
             <div class="network-header">
@@ -364,22 +399,38 @@ function renderNetwork(net: LadNetwork): string {
 
     const maxRow = Math.max(...visible.map(p => p.Row));
     const maxCol = Math.max(...visible.map(p => p.Col));
-    const rightRailX = (maxCol + 2) * CELL_W;
+
+    // Left edge of each column and top of each row. Implicit gates have a column too, where branches rejoin.
+    const colX = [0];
+    const centreX: number[] = [];
+    for (let col = 0; col <= Math.max(...parts.map(p => p.Col)); col++) {
+        const extents = visible.filter(p => p.Col === col).map(partExtent);
+        const left = Math.max(SYMBOL_X, ...extents.map(e => e.left + GAP));
+        centreX.push(colX[col] + left);
+        colX.push(colX[col] + left + Math.max(CELL_W - SYMBOL_X, ...extents.map(e => e.right + GAP)));
+    }
+    const rowY = [0];
+    for (let row = 0; row <= maxRow; row++) {
+        const bottoms = visible.filter(p => p.Row === row).map(p => partExtent(p).bottom);
+        rowY.push(rowY[row] + Math.max(ROW_H, ...bottoms.map(b => WIRE_Y + b + 2 * GAP)));
+    }
+
+    const rightRailX = colX[maxCol + 1] + CELL_W;
     const totalW = rightRailX + RAIL_WIDTH + 10;
-    const totalH = (maxRow + 1) * ROW_H;
+    const totalH = rowY[maxRow + 1];
 
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}">`;
 
     // Left rail
     const railTop = WIRE_Y - RAIL_PADDING;
-    const railBot = maxRow * ROW_H + WIRE_Y + RAIL_PADDING;
+    const railBot = rowY[maxRow] + WIRE_Y + RAIL_PADDING;
     svg += vLine(0, railTop, railBot, C_WIRE, RAIL_WIDTH);
 
     // Right rail (only where there are outputs)
-    const outputRows = [...new Set(visible.filter(p => OUTPUT_TYPES.has(p.Type)).map(p => p.Row))].sort();
+    const outputRows = [...new Set(visible.filter(p => isCoil(p.Type || '')).map(p => p.Row))].sort();
     if (outputRows.length > 0) {
-        const rTop = outputRows[0] * ROW_H + WIRE_Y - RAIL_PADDING;
-        const rBot = outputRows[outputRows.length - 1] * ROW_H + WIRE_Y + RAIL_PADDING;
+        const rTop = rowY[outputRows[0]] + WIRE_Y - RAIL_PADDING;
+        const rBot = rowY[outputRows[outputRows.length - 1]] + WIRE_Y + RAIL_PADDING;
         svg += vLine(rightRailX, rTop, rBot, C_WIRE, RAIL_WIDTH);
     }
 
@@ -394,18 +445,18 @@ function renderNetwork(net: LadNetwork): string {
     const rowGroups = groupBy(visible, p => p.Row);
     for (const [row, rowParts] of rowGroups) {
         const minC = Math.min(...rowParts.map(p => p.Col));
-        const hasOutput = rowParts.some(p => OUTPUT_TYPES.has(p.Type));
+        const hasOutput = rowParts.some(p => isCoil(p.Type || ''));
         let wireEnd: number;
         if (hasOutput) {
             wireEnd = rightRailX;
         } else if (row > 0 && mergeCol > 0) {
             // Branch rows extend to the merge column
-            wireEnd = mergeCol * CELL_W;
+            wireEnd = colX[mergeCol];
         } else {
-            wireEnd = (Math.max(...rowParts.map(p => p.Col)) + 1) * CELL_W;
+            wireEnd = colX[Math.max(...rowParts.map(p => p.Col)) + 1];
         }
-        const y = row * ROW_H + WIRE_Y;
-        svg += hLine(minC * CELL_W, wireEnd, y, C_WIRE, WIRE_THICKNESS);
+        const y = rowY[row] + WIRE_Y;
+        svg += hLine(colX[minC], wireEnd, y, C_WIRE, WIRE_THICKNESS);
     }
 
     // Vertical connectors at branch points (visible parts)
@@ -413,32 +464,30 @@ function renderNetwork(net: LadNetwork): string {
     for (const [col, colParts] of colGroups) {
         const rows = [...new Set(colParts.map(p => p.Row))].sort((a, b) => a - b);
         if (rows.length <= 1) continue;
-        const x = col * CELL_W;
-        const y1 = rows[0] * ROW_H + WIRE_Y;
-        const y2 = rows[rows.length - 1] * ROW_H + WIRE_Y;
+        const x = colX[col];
+        const y1 = rowY[rows[0]] + WIRE_Y;
+        const y2 = rowY[rows[rows.length - 1]] + WIRE_Y;
         svg += vLine(x, y1, y2, C_WIRE, WIRE_THICKNESS);
         for (const r of rows) {
-            svg += junctionDot(x, r * ROW_H + WIRE_Y);
+            svg += junctionDot(x, rowY[r] + WIRE_Y);
         }
     }
 
     // Merge vertical connector where branches rejoin (at OR/AND gate column)
     if (mergeCol > 0 && branchRows.length > 0) {
-        const mergeX = mergeCol * CELL_W;
-        const y1 = 0 * ROW_H + WIRE_Y;
-        const y2 = branchRows[branchRows.length - 1] * ROW_H + WIRE_Y;
+        const mergeX = colX[mergeCol];
+        const y1 = WIRE_Y;
+        const y2 = rowY[branchRows[branchRows.length - 1]] + WIRE_Y;
         svg += vLine(mergeX, y1, y2, C_WIRE, WIRE_THICKNESS);
         svg += junctionDot(mergeX, y1);
         for (const r of branchRows) {
-            svg += junctionDot(mergeX, r * ROW_H + WIRE_Y);
+            svg += junctionDot(mergeX, rowY[r] + WIRE_Y);
         }
     }
 
     // Parts
     for (const part of visible) {
-        const x = part.Col * CELL_W + 5;
-        const y = part.Row * ROW_H;
-        svg += renderPart(part, x, y);
+        svg += renderPart(part, centreX[part.Col], rowY[part.Row]);
     }
 
     svg += '</svg>';
@@ -472,10 +521,10 @@ function assignTopology(parts: LadPart[]): void {
     }
 
     // Check for multiple outputs
-    const outputs = parts.filter(p => OUTPUT_TYPES.has(p.Type));
+    const outputs = parts.filter(p => isCoil(p.Type || ''));
     if (outputs.length > 1) {
         const firstCoilIdx = parts.indexOf(outputs[0]);
-        const allCoilsAtEnd = parts.slice(firstCoilIdx).every(p => OUTPUT_TYPES.has(p.Type));
+        const allCoilsAtEnd = parts.slice(firstCoilIdx).every(p => isCoil(p.Type || ''));
 
         if (allCoilsAtEnd) {
             // Parallel outputs
@@ -501,11 +550,113 @@ function assignTopology(parts: LadPart[]): void {
 
 // ─── Part Rendering ─────────────────────────────────────────────────
 
-function renderPart(part: LadPart, x: number, y: number): string {
+/** Width given to a text, never less than what it takes. */
+function textWidth(text: string, px: number): number {
+    return text.length * px * CHAR_EM;
+}
+
+/** One data pin of a box, with the operand it is wired to; empty when another instruction feeds it or nothing does. */
+interface BoxPin {
+    name: string;
+    operand: string;
+}
+
+/** Everything written in and around an instruction box, with the width of the box itself. */
+interface BoxLayout {
+    label: string;
+    instance: string;
+    color: string;
+    inputs: BoxPin[];
+    outputs: BoxPin[];
+    /** Names written where the wire of the network enters and leaves the box; empty for a comparison, which has none. */
+    wireIn: string;
+    wireOut: string;
+    width: number;
+}
+
+/** Operand wired to an input pin, by its name without letter case; empty when the pin is absent or fed by something else. */
+function wiredOperand(part: LadPart, name: string): string {
+    return part.Inputs?.find(i => i.Pin?.toUpperCase() === name.toUpperCase())?.Operand ?? '';
+}
+
+/**
+ * Lists the pins of an instruction box and sizes it. The pins of a known instruction come first and always show, even
+ * open. T-IA Connect gives every operand in `Parameters` and names the wired inputs in `Inputs`: any other parameter is
+ * an output. The memory bit of an edge is in `Inputs` only. Without `Inputs`, from an older version, the side is unknown and they all go to the left. Pin names are
+ * compared without letter case, because TIA Portal writes "in1" where the instruction shows IN1. EN and ENO take the
+ * wire of the network, except on the instructions that have none, whose own first pins take it. A first pin
+ * that bears an operand keeps its own row instead, and nothing is written on the wire at that side. An unknown instruction
+ * shows the pins it was sent with: without EN among them, the one another instruction or the rail feeds takes the wire.
+ */
+function layoutBox(part: LadPart): BoxLayout {
+    const isCall = part.Type === 'Call';
+    // A called block may bear the name of an instruction, so only the type is looked up.
+    const cfg = isCall ? undefined : PIN_CONFIG[part.Type];
+    const label = isCall ? part.BlockName || 'CALL' : cfg?.label ?? part.Type;
+    const operands = new Map(Object.entries(part.Parameters ?? {}).map(([pin, operand]) => [pin.toUpperCase(), String(operand)]));
+    const pin = (name: string): BoxPin => ({ name, operand: operands.get(name.toUpperCase()) ?? wiredOperand(part, name) });
+
+    const inputs = (cfg?.in ?? []).map(pin);
+    const outputs = (cfg?.out ?? []).map(pin);
+    // EN and ENO have their own row. "operand" is the variable of a flip-flop, already written above the box from Signal.
+    const placed = new Set(['EN', 'ENO', 'OPERAND', ...[...inputs, ...outputs].map(p => p.name.toUpperCase())]);
+    const add = (side: BoxPin[], names: string[]) => {
+        for (const name of names) {
+            if (placed.has(name.toUpperCase())) { continue; }
+            placed.add(name.toUpperCase());
+            side.push(pin(name));
+        }
+    };
+    add(inputs, (part.Inputs ?? []).map(i => i.Pin ?? '').filter(name => name !== ''));
+    add(part.Inputs ? outputs : inputs, Object.keys(part.Parameters ?? {}));
+
+    let [wireIn, wireOut] = !isCall && cfg?.out.length === 0 ? ['', ''] : ['EN', 'ENO'];
+    if (!isCall && WITHOUT_EN.has(part.Type)) {
+        // A first pin that bears an operand is not fed by the wire: it keeps its own row, or its operand would be lost.
+        wireIn = inputs[0].operand ? '' : inputs.shift()!.name;
+        wireOut = outputs[0].operand ? '' : outputs.shift()!.name;
+    } else if (!isCall && !cfg && !part.Inputs?.some(i => i.Pin?.toUpperCase() === 'EN')) {
+        const fed = inputs.findIndex(p => part.Inputs?.some(i => i.Pin === p.name && (i.FromUId || i.Powerrail)));
+        wireIn = fed < 0 ? '' : inputs.splice(fed, 1)[0].name;
+        wireOut = '';
+    }
+
+    // T-IA Connect repeats the type in Signal for an instruction that has no instance.
+    const named = part.Instance || part.Signal || '';
+    const instance = [label, part.Type].some(name => name.toLowerCase() === named.toLowerCase()) ? '' : named;
+    const widest = (pins: BoxPin[]) => Math.max(0, ...pins.map(p => textWidth(p.name, FB_TEXT_PX)));
+    return {
+        label, instance, inputs, outputs, wireIn, wireOut,
+        color: isCall ? C_BOX_TEAL : cfg?.color ?? C_ADDRESS,
+        width: Math.max(FB_BLOCK_W, textWidth(label, FB_LABEL_PX) + 2 * GAP, widest(inputs) + widest(outputs) + 4 * GAP),
+    };
+}
+
+/** Room a part takes on each side of its centre, and below its wire, names included. */
+function partExtent(part: LadPart): { left: number; right: number; bottom: number } {
+    if (!isBoxType(part.Type || '')) {
+        const half = Math.max(textWidth(part.Signal || '', 11), textWidth(part.Address || '', 9), textWidth(wiredOperand(part, 'bit'), 11)) / 2;
+        return { left: half, right: half, bottom: 0 };
+    }
+    const box = layoutBox(part);
+    const side = (pins: BoxPin[]) => box.width / 2 + FB_STUB + Math.max(0, ...pins.map(p => p.operand ? GAP / 2 + textWidth(p.operand, FB_TEXT_PX) : 0));
+    const half = textWidth(box.instance, FB_TEXT_PX) / 2;
+    return {
+        left: Math.max(side(box.inputs), half),
+        right: Math.max(side(box.outputs), half),
+        bottom: FB_PIN_H / 2 + Math.max(box.inputs.length, box.outputs.length) * FB_PIN_H + GAP / 2,
+    };
+}
+
+/**
+ * Draws one instruction: a contact, a coil, or a box for everything else. An implicit gate draws nothing, its branches do.
+ * @param cx centre of its column
+ * @param y top of its row
+ */
+function renderPart(part: LadPart, cx: number, y: number): string {
     const type = part.Type || '';
     const signal = part.Signal || '';
     const isBox = isBoxType(type);
-    const cx = x + 70;
     const symY = y + WIRE_Y;
 
     let svg = '';
@@ -523,42 +674,21 @@ function renderPart(part: LadPart, x: number, y: number): string {
         }
     }
 
-    switch (type) {
-        case 'Contact':
-            svg += part.Negated ? drawContactNC(cx, symY, C_SYMBOL) : drawContactNO(cx, symY, C_SYMBOL);
-            break;
-        case 'ContactNC':
-            svg += drawContactNC(cx, symY, C_SYMBOL);
-            break;
-        case 'ContactP':
-            svg += drawContactLabel(cx, symY, 'P', C_SYMBOL);
-            break;
-        case 'ContactN':
-            svg += drawContactLabel(cx, symY, 'N', C_SYMBOL);
-            break;
-        case 'Coil':
-            svg += drawCoil(cx, symY, C_COIL, null);
-            break;
-        case 'SCoil':
-            svg += drawCoil(cx, symY, C_SET, 'S');
-            break;
-        case 'RCoil':
-            svg += drawCoil(cx, symY, C_RESET, 'R');
-            break;
-        case 'Call': {
-            const blockLabel = part.BlockName || 'CALL';
-            svg += drawFunctionBlock(cx, symY, blockLabel, signal, part.Parameters || {}, C_BOX_TEAL);
-            break;
-        }
-        default:
-            if (IMPLICIT_GATES.has(type)) break;
-            if (isBox) {
-                const cfg = PIN_CONFIG[type];
-                const label = cfg?.label ?? type;
-                const color = cfg?.color ?? C_ADDRESS;
-                svg += drawFunctionBlock(cx, symY, label, signal, part.Parameters || {}, color);
-            }
-            break;
+    const symbol = symbolOf(type);
+    const bit = symbol ? wiredOperand(part, 'bit') : '';
+    if (bit) {
+        // TIA Portal writes the memory bit of an edge under its contact or its coil.
+        svg += `<text x="${cx}" y="${symY + 25}" text-anchor="middle" fill="${C_SIGNAL}" font-size="11" font-family="Consolas, monospace">${escHtml(bit)}</text>`;
+    }
+    if (symbol?.kind === 'Contact') {
+        const closed = part.Negated || symbol.mark === 'NC' || symbol.mark === 'Not';
+        svg += closed ? drawContactNC(cx, symY, C_SYMBOL) : symbol.mark ? drawContactLabel(cx, symY, symbol.mark, C_SYMBOL) : drawContactNO(cx, symY, C_SYMBOL);
+    } else if (symbol) {
+        const color = symbol.mark === 'S' ? C_SET : symbol.mark === 'R' ? C_RESET : C_COIL;
+        // TIA Portal writes a slash in a coil that stores the inverse of its input.
+        svg += drawCoil(cx, symY, color, part.Negated || symbol.mark === 'Not' ? '/' : symbol.mark || null);
+    } else if (isBox) {
+        svg += drawFunctionBlock(cx, symY, part);
     }
 
     return svg;
@@ -608,95 +738,40 @@ function drawCoil(cx: number, cy: number, color: string, label: string | null): 
     return s;
 }
 
-function drawFunctionBlock(
-    cx: number,
-    wireY: number,
-    label: string,
-    instanceName: string,
-    params: Record<string, string>,
-    color: string,
-): string {
-    // Normalize param keys to UPPERCASE for case-insensitive lookup (API sends mixed case)
-    const p: Record<string, string> = {};
-    for (const [k, v] of Object.entries(params)) { p[k.toUpperCase()] = v; }
+/**
+ * Draws an instruction or a called block as TIA Portal does: instance above the box, pin names inside it, operands
+ * outside at the end of their wire. The pin fed by the network, EN or the one that stands for it, sits on its wire.
+ * @param cx centre of the box
+ * @param wireY height of the wire of the network
+ */
+function drawFunctionBlock(cx: number, wireY: number, part: LadPart): string {
+    const { label, instance, color, inputs, outputs, wireIn, wireOut, width } = layoutBox(part);
+    const left = cx - width / 2;
+    const right = cx + width / 2;
+    const top = wireY - FB_HEADER_H - FB_PIN_H / 2;
+    const headerBottom = top + FB_HEADER_H;
+    const height = wireY + partExtent(part).bottom - top;
+    const text = (x: number, y: number, anchor: string, fill: string, content: string, extra = `font-size="${FB_TEXT_PX}"`) =>
+        `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${fill}" ${extra} font-family="Consolas, monospace">${escHtml(content)}</text>`;
 
-    const cfg = PIN_CONFIG[label] ?? { in: [], out: [] };
-    const inputPins  = cfg.in;
-    const outputPins = cfg.out;
+    let s = `<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="${C_BG}" stroke="${color}" stroke-width="1.5" rx="3"/>`;
+    s += `<rect x="${left}" y="${top}" width="${width}" height="${FB_HEADER_H}" fill="${color}" fill-opacity="0.12" rx="3"/>`;
+    s += `<line x1="${left}" y1="${headerBottom}" x2="${right}" y2="${headerBottom}" stroke="${color}" stroke-width="0.7" opacity="0.4"/>`;
+    if (instance) { s += text(cx, top - GAP + 2, 'middle', C_SIGNAL, instance); }
+    s += text(cx, top + 14, 'middle', color, label, `font-size="${FB_LABEL_PX}" font-weight="bold"`);
+    s += text(left + GAP, wireY + 3, 'start', C_ADDRESS, wireIn);
+    s += text(right - GAP, wireY + 3, 'end', C_ADDRESS, wireOut);
 
-    // For unknown FB calls, derive pins from params keys (heuristic: keys ending with no suffix = input)
-    const resolvedIn  = inputPins.length  > 0 ? inputPins  : Object.keys(p).slice(0, 3);
-    const resolvedOut = outputPins.length > 0 ? outputPins : [];
-
-    const dataPinRows = Math.max(resolvedIn.length, resolvedOut.length);
-    const blockH = FB_HEADER_H + FB_INST_H + FB_PIN_H + dataPinRows * FB_PIN_H + 6;
-
-    const x0 = cx - FB_BLOCK_W / 2;
-    // EN row sits at wireY; block header floats above it
-    const blockTop = wireY - FB_HEADER_H - FB_INST_H - FB_PIN_H / 2;
-    const enRowY   = wireY;
-
-    let s = '';
-
-    // ── Outer border ──
-    s += `<rect x="${x0}" y="${blockTop}" width="${FB_BLOCK_W}" height="${blockH}" fill="${C_BG}" stroke="${color}" stroke-width="1.5" rx="3"/>`;
-
-    // ── Tinted header band ──
-    const hdrH = FB_HEADER_H + FB_INST_H;
-    s += `<rect x="${x0}" y="${blockTop}" width="${FB_BLOCK_W}" height="${hdrH}" fill="${color}" fill-opacity="0.12" rx="3"/>`;
-    s += `<line x1="${x0}" y1="${blockTop + hdrH}" x2="${x0 + FB_BLOCK_W}" y2="${blockTop + hdrH}" stroke="${color}" stroke-width="0.7" opacity="0.4"/>`;
-
-    // ── Instruction type label ──
-    s += `<text x="${cx}" y="${blockTop + 14}" text-anchor="middle" fill="${color}" font-size="11" font-weight="bold" font-family="Consolas, monospace">${escHtml(label)}</text>`;
-
-    // ── Instance / DB name (skip if same as type label to avoid duplication) ──
-    if (instanceName && instanceName.toLowerCase() !== label.toLowerCase()) {
-        const disp = instanceName.length > 14 ? instanceName.substring(0, 13) + '…' : instanceName;
-        s += `<text x="${cx}" y="${blockTop + hdrH - 3}" text-anchor="middle" fill="${C_SIGNAL}" font-size="9" font-family="Consolas, monospace">${escHtml(disp)}</text>`;
-    }
-
-    // ── EN pin (left) — power flow in ──
-    s += `<text x="${x0 + 4}" y="${enRowY + 10}" fill="${C_ADDRESS}" font-size="9" font-family="Consolas, monospace">EN</text>`;
-    // thin separator line at EN row
-    s += `<line x1="${x0 + 1}" y1="${enRowY + FB_PIN_H / 2}" x2="${x0 + FB_BLOCK_W - 1}" y2="${enRowY + FB_PIN_H / 2}" stroke="${color}" stroke-width="0.5" opacity="0.25" stroke-dasharray="3,3"/>`;
-
-    // ── ENO pin (right) — power flow out ──
-    s += `<text x="${x0 + FB_BLOCK_W - 4}" y="${enRowY + 10}" text-anchor="end" fill="${C_ADDRESS}" font-size="9" font-family="Consolas, monospace">ENO</text>`;
-
-    // ── Data input pins (left, below EN) ──
-    for (let i = 0; i < resolvedIn.length; i++) {
-        const pinY = enRowY + FB_PIN_H + i * FB_PIN_H;
-        const pinName = resolvedIn[i];
-        const pinVal  = p[pinName.toUpperCase()] ?? '';
-
-        // stub wire from left
-        s += `<line x1="${x0 - 14}" y1="${pinY + 6}" x2="${x0}" y2="${pinY + 6}" stroke="${C_WIRE}" stroke-width="1" stroke-dasharray="3,2" opacity="0.55"/>`;
-        // pin name (line 1 inside)
-        s += `<text x="${x0 + 4}" y="${pinY + 10}" fill="${C_ADDRESS}" font-size="9" font-family="Consolas, monospace">${escHtml(pinName)}</text>`;
-        // connected value (line 2 inside, cyan)
-        if (pinVal) {
-            const valDisp = pinVal.length > 13 ? pinVal.substring(0, 12) + '…' : pinVal;
-            s += `<text x="${x0 + 4}" y="${pinY + 22}" fill="${C_SIGNAL}" font-size="8" font-family="Consolas, monospace">${escHtml(valDisp)}</text>`;
-        }
-    }
-
-    // ── Data output pins (right, below ENO) ──
-    for (let i = 0; i < resolvedOut.length; i++) {
-        const pinY = enRowY + FB_PIN_H + i * FB_PIN_H;
-        const pinName = resolvedOut[i];
-        const pinVal  = p[pinName.toUpperCase()] ?? '';
-
-        // stub wire to right
-        s += `<line x1="${x0 + FB_BLOCK_W}" y1="${pinY + 6}" x2="${x0 + FB_BLOCK_W + 14}" y2="${pinY + 6}" stroke="${C_WIRE}" stroke-width="1" stroke-dasharray="3,2" opacity="0.55"/>`;
-        // pin name (line 1 inside, right-aligned)
-        s += `<text x="${x0 + FB_BLOCK_W - 4}" y="${pinY + 10}" text-anchor="end" fill="${C_ADDRESS}" font-size="9" font-family="Consolas, monospace">${escHtml(pinName)}</text>`;
-        // connected value (line 2 inside, cyan, right-aligned)
-        if (pinVal) {
-            const valDisp = pinVal.length > 13 ? pinVal.substring(0, 12) + '…' : pinVal;
-            s += `<text x="${x0 + FB_BLOCK_W - 4}" y="${pinY + 22}" text-anchor="end" fill="${C_SIGNAL}" font-size="8" font-family="Consolas, monospace">${escHtml(valDisp)}</text>`;
-        }
-    }
-
+    // Each pin has its name inside, then a wire, then its operand; an output mirrors an input.
+    const drawPins = (pins: BoxPin[], edge: number, outward: 1 | -1) => pins.forEach((pin, i) => {
+        const y = wireY + (i + 1) * FB_PIN_H;
+        const end = edge + outward * FB_STUB;
+        s += hLine(Math.min(edge, end), Math.max(edge, end), y, C_WIRE, 1);
+        s += text(edge - outward * GAP, y + 3, outward < 0 ? 'start' : 'end', C_ADDRESS, pin.name);
+        if (pin.operand) { s += text(end + outward * GAP / 2, y + 3, outward < 0 ? 'end' : 'start', C_SIGNAL, pin.operand); }
+    });
+    drawPins(inputs, left, -1);
+    drawPins(outputs, right, 1);
     return s;
 }
 

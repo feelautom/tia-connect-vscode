@@ -1,17 +1,15 @@
 import * as vscode from 'vscode';
-import { AuthService } from '../auth/authService';
 import { collectSupportDiagnostic, formatSupportDiagnostic } from '../diagnostics/supportDiagnostic';
 
-export function registerDiagnosticCommands(
-    context: vscode.ExtensionContext,
-    authService: AuthService,
-): void {
+/** Registers the diagnostic command, available even in a restricted workspace because its report is redacted. */
+export function registerDiagnosticCommands(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
-        vscode.commands.registerCommand('tiaConnect.diagnostic', () => runDiagnosticCommand(authService)),
+        vscode.commands.registerCommand('tiaConnect.diagnostic', () => runDiagnosticCommand()),
     );
 }
 
-export async function runDiagnosticCommand(authService: AuthService): Promise<void> {
+/** Shows the redacted report in an editor and offers to copy it; a failure is reported without its details. */
+export async function runDiagnosticCommand(): Promise<void> {
     let report: string;
     try {
         report = await vscode.window.withProgress(
@@ -20,9 +18,7 @@ export async function runDiagnosticCommand(authService: AuthService): Promise<vo
                 title: vscode.l10n.t('Collecting T-IA Connect diagnostic...'),
                 cancellable: false,
             },
-            async () => formatSupportDiagnostic(await collectSupportDiagnostic({
-                isAuthenticated: () => authService.isAuthenticated(),
-            })),
+            async () => formatSupportDiagnostic(await collectSupportDiagnostic()),
         );
     } catch {
         vscode.window.showErrorMessage(vscode.l10n.t('T-IA Connect diagnostic could not be generated.'));

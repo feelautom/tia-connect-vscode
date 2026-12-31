@@ -47,7 +47,7 @@ export class TreeItem {
 
 export class ThemeIcon {
     id: string;
-    constructor(id: string) { this.id = id; }
+    constructor(id: string, public color?: any) { this.id = id; }
 }
 
 export class EventEmitter<T> {
@@ -115,6 +115,10 @@ export const window = {
     showWarningMessage: async () => {},
     showErrorMessage: async () => {},
     setStatusBarMessage: () => ({ dispose: () => {} }),
+    state: { focused: true },
+    showSaveDialog: async () => undefined as any,
+    showOpenDialog: async () => undefined as any,
+    createStatusBarItem: () => ({ show: () => {}, dispose: () => {} } as any),
     showInputBox: async () => '',
     showQuickPick: async () => undefined,
     withProgress: async (_opts: any, task: any) => task({ report: () => {} }),
@@ -212,6 +216,8 @@ class MockTestRun {
         this.events.push({ state: 'errored', item, messages, duration });
     appendOutput = () => {};
     end = () => this.events.push({ state: 'end' });
+    /** Cancelled by VS Code itself; the only token of a run started by the extension. */
+    readonly token: any = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => {} }) };
 }
 
 class MockTestController {
@@ -331,3 +337,29 @@ export class Position {
         this.character = character;
     }
 }
+
+export enum StatusBarAlignment { Left = 1, Right = 2 }
+
+export enum QuickPickItemKind { Separator = -1, Default = 0 }
+
+export class ThemeColor {
+    constructor(public id: string) {}
+}
+
+export class LanguageModelTextPart {
+    constructor(public value: string) {}
+}
+
+export class LanguageModelToolResult {
+    constructor(public content: LanguageModelTextPart[]) {}
+}
+
+/** Records registered language model tools so tests can invoke them exactly as VS Code would. */
+export const lm = {
+    registered: new Map<string, any>(),
+    tools: [] as any[],
+    registerTool(name: string, tool: any) {
+        this.registered.set(name, tool);
+        return { dispose: () => this.registered.delete(name) };
+    },
+};

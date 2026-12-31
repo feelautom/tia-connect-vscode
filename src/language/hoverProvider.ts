@@ -74,7 +74,7 @@ export class SclHoverProvider implements vscode.HoverProvider {
         if (kwInfo) {
             const md = new vscode.MarkdownString();
             md.supportHtml = true;
-            md.appendMarkdown(`**${kwInfo.label}** — ${kwInfo.detail}\n\n`);
+            md.appendMarkdown(`**${kwInfo.label}**: ${kwInfo.detail}\n\n`);
             md.appendMarkdown(kwInfo.documentation);
             return new vscode.Hover(md, wordRange);
         }
@@ -104,7 +104,7 @@ export class SclHoverProvider implements vscode.HoverProvider {
 
             // Use the most relevant result
             const best = results[0];
-            const content = `**${word}** — *T-IA Connect Docs*\n\n${best.Snippet}`;
+            const content = `**${word}**: *T-IA Connect Docs*\n\n${best.Snippet}`;
             this.docsCache.set(key, content);
 
             const md = new vscode.MarkdownString(content);

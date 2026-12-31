@@ -1,6 +1,11 @@
 import * as vscode from 'vscode';
+import { l10n } from 'vscode';
 import { client } from '../api/client';
-import { getLicenseFeatures } from '../api/project';
+import { compileDevice } from '../api/blocks';
+import { TiaApiError } from '../api/errors';
+import { pollJob } from '../api/jobs';
+import { normalizeExecution, pipelineFailure } from '../api/pipelines';
+import { checkAiAccess } from '../security/licenseGate';
 import { log } from '../views/outputChannel';
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -10,51 +15,52 @@ function jsonResult(payload: unknown): vscode.LanguageModelToolResult {
     return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(text)]);
 }
 
-function errorResult(message: string): vscode.LanguageModelToolResult {
-    return jsonResult({ success: false, error: message });
+/** Refusal readable by the model; `details` is what T-IA Connect sent with it, such as the TIA messages. */
+function errorResult(message: string, details?: unknown): vscode.LanguageModelToolResult {
+    return jsonResult({ success: false, error: message, ...(details ? { details } : {}) });
 }
 
 function enc(s: string): string {
     return encodeURIComponent(s);
 }
 
+/** Question VS Code asks the user before a tool that changes something runs; both texts are already translated. */
 function confirmation(title: string, message: string): vscode.PreparedToolInvocation {
     return {
         confirmationMessages: { title, message },
     };
 }
 
-// License check cache (avoid checking on every tool call)
-let aiLicenseChecked = false;
-let aiLicenseAllowed = false;
-
-async function checkAiLicense(): Promise<boolean> {
-    if (aiLicenseChecked) { return aiLicenseAllowed; }
-    try {
-        const license = await getLicenseFeatures();
-        const aiFeature = license.Features?.find(f => f.Key === 'ai' || f.Key === 'copilot' || f.Key === 'assistant');
-        aiLicenseAllowed = aiFeature?.Enabled === true;
-        aiLicenseChecked = true;
-        // Reset cache after 5 minutes
-        setTimeout(() => { aiLicenseChecked = false; }, 5 * 60 * 1000);
-    } catch {
-        aiLicenseAllowed = false;
-        aiLicenseChecked = false;
-    }
-    return aiLicenseAllowed;
-}
-
+/**
+ * Runs one tool only when T-IA Connect grants its AI capability, and turns every failure into an answer the model can
+ * read. The refusal carries the product's own reason; the tool's address is not called in that case.
+ */
 async function safeCall<T>(fn: () => Promise<T>): Promise<vscode.LanguageModelToolResult> {
     try {
-        if (!await checkAiLicense()) {
-            return errorResult('This feature requires an AI-enabled license. Upgrade your T-IA Connect license to use AI tools.');
+        const access = await checkAiAccess();
+        if (!access.allowed) {
+            return errorResult(`T-IA Connect does not allow AI tools: ${access.reason || 'the current license does not include AI.'}`);
         }
         const result = await fn();
         return jsonResult({ success: true, data: result });
     } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        return errorResult(msg);
+        return errorResult(msg, err instanceof TiaApiError ? err.data : undefined);
     }
+}
+
+/**
+ * Waits for the background job started by a call, so the model learns the outcome and not only that work was submitted.
+ * Answers without a job identifier are returned as they are. Throws with the job's own reason when it fails, after
+ * 5 minutes, or when the user cancels the request; the job itself then goes on inside T-IA Connect.
+ */
+async function finished(started: { Data: unknown; Message?: string }, token?: vscode.CancellationToken): Promise<unknown> {
+    const jobId = (started.Data as { JobId?: string } | null)?.JobId;
+    if (!jobId) { return started.Data ?? { message: started.Message }; }
+    const job = await pollJob(jobId, undefined, undefined, undefined, token);
+    // The error text of a refused download only says to read the messages in the job result: the result goes along.
+    if (job.Status === 'Failed') { throw new TiaApiError(job.Error || job.Message || `Job ${jobId} failed.`, 'rejected', undefined, job.Result ?? undefined); }
+    return { status: job.Status, message: job.Message, result: job.Result };
 }
 
 // ── Tool implementations ─────────────────────────────────────────
@@ -106,16 +112,17 @@ class GetBlockSourceTool implements vscode.LanguageModelTool<{ device: string; b
 
 export class CreateBlockTool implements vscode.LanguageModelTool<{ device: string; blockType: string; name: string; language: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string; blockType: string; name: string; language: string }>): vscode.PreparedToolInvocation {
-        return confirmation('Create a TIA Portal block?', `Create ${options.input.blockType} “${options.input.name}” on device “${options.input.device}”.`);
+        return confirmation(l10n.t('Create a TIA Portal block?'), l10n.t('Create {0} “{1}” on device “{2}”.', options.input.blockType, options.input.name, options.input.device));
     }
 
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; blockType: string; name: string; language: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const { device, ...body } = options.input;
-            const res = await client.post<unknown>(`/api/devices/${enc(device)}/blocks/generate-and-import`, {
-                BlockType: body.blockType,
-                Name: body.name,
-                Language: body.language,
+            const { device, blockType, name, language } = options.input;
+            const res = await client.post<unknown>('/api/blockgeneration/generate-and-import', {
+                DeviceName: device,
+                BlockType: blockType,
+                Name: name,
+                Language: language,
             });
             return res.Data;
         });
@@ -124,7 +131,7 @@ export class CreateBlockTool implements vscode.LanguageModelTool<{ device: strin
 
 export class ImportSclTool implements vscode.LanguageModelTool<{ device: string; sclContent: string; sourceName?: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string; sclContent: string; sourceName?: string }>): vscode.PreparedToolInvocation {
-        return confirmation('Import and generate PLC source?', `Import SCL source into device “${options.input.device}”. Existing project content may be changed.`);
+        return confirmation(l10n.t('Import and generate PLC source?'), l10n.t('Import SCL source into device “{0}”. Existing project content may be changed.', options.input.device));
     }
 
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; sclContent: string; sourceName?: string }>): Promise<vscode.LanguageModelToolResult> {
@@ -138,13 +145,11 @@ export class ImportSclTool implements vscode.LanguageModelTool<{ device: string;
     }
 }
 
-class ExportBlockTool implements vscode.LanguageModelTool<{ device: string; block: string; format?: string }> {
-    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; block: string; format?: string }>): Promise<vscode.LanguageModelToolResult> {
+class ExportBlockTool implements vscode.LanguageModelTool<{ device: string; block: string }> {
+    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; block: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const fmt = options.input.format || 'xml';
-            const res = await client.post<unknown>(
-                `/api/devices/${enc(options.input.device)}/blocks/${enc(options.input.block)}/export`,
-                { Format: fmt }
+            const res = await client.get<unknown>(
+                `/api/devices/${enc(options.input.device)}/blocks/${enc(options.input.block)}/export-xml`
             );
             return res.Data;
         });
@@ -153,7 +158,7 @@ class ExportBlockTool implements vscode.LanguageModelTool<{ device: string; bloc
 
 export class DeleteBlockTool implements vscode.LanguageModelTool<{ device: string; block: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string; block: string }>): vscode.PreparedToolInvocation {
-        return confirmation('Delete this TIA Portal block?', `Permanently delete block “${options.input.block}” from device “${options.input.device}”.`);
+        return confirmation(l10n.t('Delete this TIA Portal block?'), l10n.t('Permanently delete block “{0}” from device “{1}”.', options.input.block, options.input.device));
     }
 
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; block: string }>): Promise<vscode.LanguageModelToolResult> {
@@ -167,8 +172,7 @@ export class DeleteBlockTool implements vscode.LanguageModelTool<{ device: strin
 class CompileDeviceTool implements vscode.LanguageModelTool<{ device: string }> {
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>(`/api/devices/${enc(options.input.device)}/actions/compile-sync`);
-            return res.Data;
+            return compileDevice(options.input.device);
         });
     }
 }
@@ -206,12 +210,16 @@ class ListTagsTool implements vscode.LanguageModelTool<{ device: string; tagTabl
 }
 
 class CreateTagTool implements vscode.LanguageModelTool<{ device: string; tagTable: string; name: string; dataType: string; address: string; comment?: string }> {
+    prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string; tagTable: string; name: string; dataType: string; address: string }>): vscode.PreparedToolInvocation {
+        return confirmation(l10n.t('Create a PLC tag?'), l10n.t('Create tag “{0}” ({1}) in table “{2}” of device “{3}”.', options.input.name, [options.input.dataType, options.input.address].filter(Boolean).join(', '), options.input.tagTable, options.input.device));
+    }
+
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; tagTable: string; name: string; dataType: string; address: string; comment?: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
             const { device, tagTable, ...tag } = options.input;
             const res = await client.post<unknown>(
-                `/api/devices/${enc(device)}/tag-tables/${enc(tagTable)}/tags`,
-                { Name: tag.name, DataType: tag.dataType, LogicalAddress: tag.address, Comment: tag.comment }
+                `/api/devices/${enc(device)}/tags`,
+                { TableName: tagTable, Tag: { Name: tag.name, DataType: tag.dataType, LogicalAddress: tag.address, Comment: tag.comment } }
             );
             return res.Data;
         });
@@ -239,26 +247,30 @@ class GetCrossReferencesTool implements vscode.LanguageModelTool<{ device: strin
 }
 
 class SaveProjectTool implements vscode.LanguageModelTool<Record<string, never>> {
-    async invoke(): Promise<vscode.LanguageModelToolResult> {
+    /** Saving makes every pending change permanent, including those the user did not want to keep. */
+    prepareInvocation(): vscode.PreparedToolInvocation {
+        return confirmation(l10n.t('Save the TIA project?'), l10n.t('Save the open TIA Portal project. All its pending changes become permanent.'));
+    }
+
+    async invoke(_options?: unknown, token?: vscode.CancellationToken): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>('/api/projects/actions/save');
-            return { success: res.Success, message: res.Message };
+            return finished(await client.post<unknown>('/api/projects/actions/save'), token);
         });
     }
 }
 
 export class DownloadToPlcTool implements vscode.LanguageModelTool<{ device: string; scope?: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string; scope?: string }>): vscode.PreparedToolInvocation {
-        return confirmation('Download to PLC?', `Download ${options.input.scope || 'Software'} to device “${options.input.device}”. This changes the target PLC or simulator.`);
+        return confirmation(l10n.t('Download to PLC?'), l10n.t('Download {0} to device “{1}”. This changes the target PLC or simulator.', options.input.scope || 'Software', options.input.device));
     }
 
-    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; scope?: string }>): Promise<vscode.LanguageModelToolResult> {
+    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string; scope?: string }>, token?: vscode.CancellationToken): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
             const res = await client.post<unknown>(
                 `/api/devices/${enc(options.input.device)}/actions/download`,
                 { Scope: options.input.scope || 'Software' }
             );
-            return res.Data;
+            return finished(res, token);
         });
     }
 }
@@ -275,7 +287,7 @@ class PlcSimStatusTool implements vscode.LanguageModelTool<Record<string, never>
 class PlcSimReadTagTool implements vscode.LanguageModelTool<{ tagName: string }> {
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ tagName: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.get<unknown>(`/api/simulation/plcsim/tags/${enc(options.input.tagName)}`);
+            const res = await client.get<unknown>(`/api/simulation/tags/${enc(options.input.tagName)}`);
             return res.Data;
         });
     }
@@ -283,13 +295,13 @@ class PlcSimReadTagTool implements vscode.LanguageModelTool<{ tagName: string }>
 
 export class PlcSimWriteTagTool implements vscode.LanguageModelTool<{ tagName: string; value: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ tagName: string; value: string }>): vscode.PreparedToolInvocation {
-        return confirmation('Write a PLCSim tag?', `Write the requested value to tag “${options.input.tagName}”. This changes simulator state.`);
+        return confirmation(l10n.t('Write a PLCSIM tag?'), l10n.t('Write the requested value to tag “{0}”. This changes simulator state.', options.input.tagName));
     }
 
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ tagName: string; value: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>(
-                `/api/simulation/plcsim/tags/${enc(options.input.tagName)}`,
+            const res = await client.put<unknown>(
+                `/api/simulation/tags/${enc(options.input.tagName)}`,
                 { Value: options.input.value }
             );
             return res.Data;
@@ -297,11 +309,16 @@ export class PlcSimWriteTagTool implements vscode.LanguageModelTool<{ tagName: s
     }
 }
 
-class RunTestsTool implements vscode.LanguageModelTool<{ device: string }> {
-    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string }>): Promise<vscode.LanguageModelToolResult> {
+/** Starts every test case of the project; T-IA Connect selects tests by name, not by device. */
+class RunTestsTool implements vscode.LanguageModelTool<Record<string, never>> {
+    /** The tests write values into the simulated PLC. */
+    prepareInvocation(): vscode.PreparedToolInvocation {
+        return confirmation(l10n.t('Run the PLC tests?'), l10n.t('Run all the PLC tests of the project. They write values into the simulator.'));
+    }
+
+    async invoke(_options?: unknown, token?: vscode.CancellationToken): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>(`/api/tests/run`, { DeviceName: options.input.device });
-            return res.Data;
+            return finished(await client.post<unknown>('/api/testharness/run?testName=*'), token);
         });
     }
 }
@@ -317,7 +334,7 @@ class VcsStatusTool implements vscode.LanguageModelTool<Record<string, never>> {
 
 export class VcsCommitTool implements vscode.LanguageModelTool<{ message: string }> {
     prepareInvocation(): vscode.PreparedToolInvocation {
-        return confirmation('Commit project changes?', 'Create a source-control commit from the current TIA project changes.');
+        return confirmation(l10n.t('Commit project changes?'), l10n.t('Create a source-control commit from the current TIA project changes.'));
     }
 
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ message: string }>): Promise<vscode.LanguageModelToolResult> {
@@ -328,10 +345,10 @@ export class VcsCommitTool implements vscode.LanguageModelTool<{ message: string
     }
 }
 
-class VcsDiffTool implements vscode.LanguageModelTool<Record<string, never>> {
-    async invoke(): Promise<vscode.LanguageModelToolResult> {
+class VcsDiffTool implements vscode.LanguageModelTool<{ from: string }> {
+    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ from: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.get<unknown>('/api/source-control/diff');
+            const res = await client.get<unknown>(`/api/source-control/diff?from=${enc(options.input.from)}&to=HEAD`);
             return res.Data;
         });
     }
@@ -339,13 +356,17 @@ class VcsDiffTool implements vscode.LanguageModelTool<Record<string, never>> {
 
 export class PipelineRunTool implements vscode.LanguageModelTool<{ pipeline: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ pipeline: string }>): vscode.PreparedToolInvocation {
-        return confirmation('Run this pipeline?', `Run pipeline “${options.input.pipeline}”. The pipeline may change external systems.`);
+        return confirmation(l10n.t('Run this pipeline?'), l10n.t('Run pipeline “{0}”. The pipeline may change external systems.', options.input.pipeline));
     }
 
-    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ pipeline: string }>): Promise<vscode.LanguageModelToolResult> {
+    /** Runs the pipeline to its end; one that did not complete is reported as a failure with the detail of its steps. */
+    async invoke(options: vscode.LanguageModelToolInvocationOptions<{ pipeline: string }>, token?: vscode.CancellationToken): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>(`/api/pipelines/${enc(options.input.pipeline)}/run`);
-            return res.Data;
+            const outcome = await finished(await client.post<unknown>(`/api/pipelines/${enc(options.input.pipeline)}/run`), token) as { result?: unknown };
+            const execution = normalizeExecution(outcome.result);
+            const failure = pipelineFailure(execution);
+            if (failure) { throw new TiaApiError(failure, 'rejected', undefined, execution); }
+            return execution ? { ...outcome, result: execution } : outcome;
         });
     }
 }
@@ -362,7 +383,7 @@ class PipelineListTool implements vscode.LanguageModelTool<Record<string, never>
 class SearchCatalogTool implements vscode.LanguageModelTool<{ query: string }> {
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ query: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>('/api/catalog/search', { Query: options.input.query });
+            const res = await client.post<unknown>('/api/catalog/actions/search-sync', { query: options.input.query });
             return res.Data;
         });
     }
@@ -370,15 +391,15 @@ class SearchCatalogTool implements vscode.LanguageModelTool<{ query: string }> {
 
 export class AddDeviceTool implements vscode.LanguageModelTool<{ orderNumber: string; name?: string }> {
     prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ orderNumber: string; name?: string }>): vscode.PreparedToolInvocation {
-        const displayName = options.input.name ? ` as “${options.input.name}”` : '';
-        return confirmation('Add a device to the TIA project?', `Add hardware “${options.input.orderNumber}”${displayName}.`);
+        const displayName = options.input.name ? ` (${options.input.name})` : '';
+        return confirmation(l10n.t('Add a device to the TIA project?'), l10n.t('Add hardware “{0}”{1}.', options.input.orderNumber, displayName));
     }
 
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ orderNumber: string; name?: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>('/api/projects/devices', {
+            const res = await client.post<unknown>('/api/projects/devices/actions/add-sync', {
                 OrderNumber: options.input.orderNumber,
-                Name: options.input.name,
+                DeviceName: options.input.name,
             });
             return res.Data;
         });
@@ -386,18 +407,28 @@ export class AddDeviceTool implements vscode.LanguageModelTool<{ orderNumber: st
 }
 
 class GoOnlineTool implements vscode.LanguageModelTool<{ device: string }> {
+    /** The target may be a real PLC in service: the user decides when TIA Portal connects to it. */
+    prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string }>): vscode.PreparedToolInvocation {
+        return confirmation(l10n.t('Go online with the PLC?'), l10n.t('Open an online connection between TIA Portal and device “{0}”.', options.input.device));
+    }
+
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>(`/api/devices/${enc(options.input.device)}/online/connect`);
+            const res = await client.post<unknown>(`/api/devices/${enc(options.input.device)}/online`, {});
             return { success: res.Success, message: res.Message };
         });
     }
 }
 
 class GoOfflineTool implements vscode.LanguageModelTool<{ device: string }> {
+    /** Ends the online view the user may be watching in TIA Portal. */
+    prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<{ device: string }>): vscode.PreparedToolInvocation {
+        return confirmation(l10n.t('Go offline?'), l10n.t('Close the online connection between TIA Portal and device “{0}”.', options.input.device));
+    }
+
     async invoke(options: vscode.LanguageModelToolInvocationOptions<{ device: string }>): Promise<vscode.LanguageModelToolResult> {
         return safeCall(async () => {
-            const res = await client.post<unknown>(`/api/devices/${enc(options.input.device)}/online/disconnect`);
+            const res = await client.delete<unknown>(`/api/devices/${enc(options.input.device)}/online`);
             return { success: res.Success, message: res.Message };
         });
     }
@@ -408,7 +439,7 @@ class GoOfflineTool implements vscode.LanguageModelTool<{ device: string }> {
 export function registerLanguageModelTools(context: vscode.ExtensionContext): void {
     // Check if vscode.lm.registerTool is available (VS Code 1.96+)
     if (!vscode.lm?.registerTool) {
-        log('[LM Tools] vscode.lm.registerTool not available — skipping Language Model Tools registration');
+        log('[LM Tools] vscode.lm.registerTool not available, skipping Language Model Tools registration');
         return;
     }
 

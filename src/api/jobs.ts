@@ -4,6 +4,8 @@ import { getSignalRClient } from './signalr';
 
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const POLL_FALLBACK_INTERVAL_MS = 1000;
+/** Re-read period while push messages are expected, in case one is lost or comes from another process. */
+const PUSH_SAFETY_INTERVAL_MS = 3000;
 
 interface JobCancellationToken {
     readonly isCancellationRequested: boolean;
@@ -22,9 +24,41 @@ export function isJobPollingCancellationError(error: unknown): error is JobPolli
         || (error instanceof Error && error.name === 'JobPollingCancelledError');
 }
 
+/** Raw job of T-IA Connect 3.x once its keys are capitalized; 2.x sent the texts in `Message` and `Error` directly. */
+type RawJob = Partial<Omit<JobStatus, 'Status' | 'Error'>> & {
+    Status: string;
+    Id?: string;
+    Description?: string;
+    ProgressMessage?: string | null;
+    ErrorMessage?: string | null;
+    Error?: string | { Code?: string; Message?: string } | null;
+};
+
+/**
+ * Reads one job. T-IA Connect 3.x describes a failure by an object (stable code and text) next to `errorMessage`; both
+ * are reduced here to a text to show and a reason code, so no caller ever shows an object. The code repeated in
+ * brackets at the head of the text is dropped. A job cancelled inside T-IA Connect ends without a result, so it is
+ * reported as failed.
+ */
 export async function getJobStatus(jobId: string): Promise<JobStatus> {
-    const res = await client.get<JobStatus>(`/api/jobs/${encodeURIComponent(jobId)}`);
-    return res.Data;
+    const res = await client.get<RawJob>(`/api/jobs/${encodeURIComponent(jobId)}`);
+    const raw = res.Data;
+    const detail = raw.Error && typeof raw.Error === 'object' ? raw.Error : undefined;
+    const text = raw.ErrorMessage || detail?.Message || (typeof raw.Error === 'string' ? raw.Error : '');
+    const message = raw.Message || raw.ProgressMessage || '';
+    const cancelled = raw.Status === 'Cancelled';
+    const failed = cancelled || raw.Status === 'Failed';
+    return {
+        ...raw,
+        JobId: raw.JobId ?? raw.Id ?? jobId,
+        Status: (cancelled ? 'Failed' : raw.Status) as JobStatus['Status'],
+        Progress: raw.Progress ?? 0,
+        CreatedAt: raw.CreatedAt ?? '',
+        Message: message,
+        Error: text.replace(/^\[[a-z0-9_]+\]\s*/, '')
+            || (failed ? message || (cancelled ? 'The job was cancelled in T-IA Connect.' : 'The job failed in T-IA Connect.') : undefined),
+        ReasonCode: detail?.Code,
+    };
 }
 
 /** Wait for a job to complete using SignalR push notifications, with HTTP polling fallback */
@@ -45,7 +79,7 @@ export async function pollJob(
     return pollJobHttp(jobId, onProgress, intervalMs, timeoutMs, cancellationToken);
 }
 
-/** Listen for job updates via SignalR push notifications */
+/** Follows a job through push notifications, and re-reads it regularly so a missed message never blocks the user. */
 function waitJobViaSignalR(
     jobId: string,
     onProgress: ((status: JobStatus) => void) | undefined,
@@ -59,6 +93,7 @@ function waitJobViaSignalR(
         const cancellationState: { subscription?: { dispose(): unknown } } = {};
         const cleanup = () => {
             unsubscribe?.();
+            clearInterval(safetyTimer);
             cancellationState.subscription?.dispose();
         };
 
@@ -77,8 +112,8 @@ function waitJobViaSignalR(
             reject(new JobPollingCancelledError());
         });
 
-        // Also do one initial HTTP check in case the job already completed
-        getJobStatus(jobId).then(status => {
+        // The job may already be finished, and a push message may never arrive.
+        const check = () => getJobStatus(jobId).then(status => {
             if (settled) { return; }
             onProgress?.(status);
             if (status.Status === 'Completed' || status.Status === 'Failed') {
@@ -88,6 +123,8 @@ function waitJobViaSignalR(
                 resolve(status);
             }
         }).catch(() => {});
+        const safetyTimer = setInterval(check, PUSH_SAFETY_INTERVAL_MS);
+        void check();
 
         const handler = (_hub: string, method: string, args: unknown[]) => {
             if (settled) { return; }

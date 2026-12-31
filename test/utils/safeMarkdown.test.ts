@@ -20,6 +20,23 @@ describe('renderSafeMarkdown', () => {
         expect(html).toContain('<a href="https://example.com/?q=&quot;x&quot;">safe</a>');
     });
 
+    it('makes block names clickable, accents included, never inside a link', () => {
+        const link = (name: string) => `<a class="block-link" href="#" data-block="${name}">${name}</a>`;
+        expect(renderSafeMarkdown('Open `FB_Förderband` and FC_1.')).toBe(`<p>Open <code>${link('FB_Förderband')}</code> and ${link('FC_1')}.</p>`);
+        expect(renderSafeMarkdown('[FB_1](https://example.com/FB_1)')).toBe('<p><a href="https://example.com/FB_1">FB_1</a></p>');
+        expect(renderSafeMarkdown('MYFB_1')).toBe('<p>MYFB_1</p>');
+    });
+
+    it('renders tables, with their cells escaped', () => {
+        expect(renderSafeMarkdown('| Name | Type |\n|---|:-:|\n| <b> | Bool |\nEnd')).toBe(
+            '<table><thead><tr><th>Name</th><th>Type</th></tr></thead><tbody><tr><td>&lt;b&gt;</td><td>Bool</td></tr></tbody></table><p>End</p>');
+    });
+
+    it('renders numbered and bulleted lists, keeping the first number', () => {
+        expect(renderSafeMarkdown('3. a\n4. b')).toBe('<ol start="3"><li>a</li><li>b</li></ol>');
+        expect(renderSafeMarkdown('- a\n* b')).toBe('<ul><li>a</li><li>b</li></ul>');
+    });
+
     it('escapes malicious content inside code fences', () => {
         const html = renderSafeMarkdown('```\n<script>alert(1)</script>\n```');
         expect(html).not.toContain('<script>');

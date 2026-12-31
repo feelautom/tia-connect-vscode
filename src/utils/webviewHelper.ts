@@ -1,11 +1,15 @@
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
-import { log } from '../views/outputChannel';
+import { log, logError } from '../views/outputChannel';
 
 export function generateNonce(): string {
     return crypto.randomBytes(16).toString('hex');
 }
 
+/**
+ * Creates a webview and waits for its page to say it is ready, with one retry. Gives undefined when both attempts fail:
+ * the user is told, but the caller does not wait for that message to be closed, so the view can be opened again at once.
+ */
 export async function createWebviewWithHeartbeat(
     viewType: string,
     title: string,
@@ -33,15 +37,20 @@ export async function createWebviewWithHeartbeat(
         }
     }
 
+    void offerWindowReload().catch(error => logError('Webview failure message not handled', error));
+    return undefined;
+}
+
+/** Tells the user that the page could not be shown, and reloads the window if asked. Ends when the message is closed. */
+async function offerWindowReload(): Promise<void> {
     const reloadWindow = vscode.l10n.t('Reload Window');
     const action = await vscode.window.showErrorMessage(
         vscode.l10n.t('Webview failed to load. This is a known VS Code issue.'),
         reloadWindow,
     );
     if (action === reloadWindow) {
-        vscode.commands.executeCommand('workbench.action.reloadWindow');
+        await vscode.commands.executeCommand('workbench.action.reloadWindow');
     }
-    return undefined;
 }
 
 function waitForReady(panel: vscode.WebviewPanel, timeoutMs: number): Promise<boolean> {

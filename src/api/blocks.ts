@@ -1,6 +1,8 @@
 import { client } from './client';
+import { TiaApiError } from './errors';
 import { BlockTreeNode, BlockContentDto, CompilationResult, CompilationMessage, CrossReferenceResult } from './types';
 import { ApiResponse } from './types';
+import { isClosingCount } from '../utils/diagnosticMapper';
 
 export async function getBlockTree(deviceName: string): Promise<BlockTreeNode[]> {
     const res = await client.get<any>(
@@ -44,7 +46,10 @@ export async function importAndGenerate(deviceName: string, sclContent: string, 
     return res;
 }
 
-/** Generate and import a block via XML (LAD, FBD, GRAPH, DB) */
+/**
+ * Creates an empty block of any language, STL and graphical ones included. T-IA Connect keeps it only if it compiles;
+ * otherwise it throws with the reason of TIA Portal and the project is unchanged.
+ */
 export async function generateAndImportBlock(
     deviceName: string,
     blockType: string,
@@ -52,30 +57,44 @@ export async function generateAndImportBlock(
     language: string,
 ): Promise<ApiResponse> {
     const res = await client.post<unknown>(
-        `/api/devices/${enc(deviceName)}/blocks/generate-and-import`,
-        { BlockType: blockType, Name: blockName, Language: language }
+        '/api/blockgeneration/generate-and-import',
+        { DeviceName: deviceName, BlockType: blockType, Name: blockName, Language: language }
     );
     return res;
 }
 
 /** Compile entire device (synchronous) */
 export async function compileDevice(deviceName: string): Promise<CompilationResult> {
-    const res = await client.post<any>(
-        `/api/devices/${enc(deviceName)}/actions/compile-sync`
-    );
-    // Response data contains { result: { errorCount, warningCount, messages } }
-    const data = res.Data;
-    return normalizeCompilationResult(data);
+    return readCompilation(client.post<any>(`/api/devices/${enc(deviceName)}/actions/compile-sync`));
+}
+
+/**
+ * Reads a compilation answer. T-IA Connect answers HTTP 400 when the PLC code has errors and puts the TIA messages in
+ * that answer: they are the result the user asked for, not a fault. Any other refusal is rethrown.
+ */
+async function readCompilation(request: Promise<{ Data: any }>): Promise<CompilationResult> {
+    try {
+        return normalizeCompilationResult((await request).Data);
+    } catch (error) {
+        if (error instanceof TiaApiError && error.failure === 'rejected' && hasCompilationResult(error.data)) {
+            return normalizeCompilationResult(error.data);
+        }
+        throw error;
+    }
+}
+
+/** True when the payload really is a compilation report, so an unrelated refusal is never shown as one. */
+function hasCompilationResult(data: any): boolean {
+    const result = data?.Result ?? data;
+    return typeof (result?.ErrorCount ?? result?.errorCount) === 'number';
 }
 
 /** Compile a single block */
 export async function compileBlock(deviceName: string, blockName: string): Promise<CompilationResult> {
-    const res = await client.post<any>(
+    return readCompilation(client.post<any>(
         `/api/devices/${enc(deviceName)}/blocks/${enc(blockName)}/actions/compile`,
         {}
-    );
-    const data = res.Data;
-    return normalizeCompilationResult(data);
+    ));
 }
 
 /** Export block as raw XML */
@@ -88,18 +107,44 @@ export async function exportBlockXml(deviceName: string, blockName: string): Pro
     throw new Error(`No XML available for block ${blockName}.`);
 }
 
-/** @internal Exported for testing */
+/**
+ * Reads the answer of a compilation, of one block or of a whole device, into one shape. The closing lines of TIA Portal
+ * ("Compiling finished (errors: 0; warnings: 3)") are neither listed nor counted, with
+ * two exceptions: they stay when their level holds nothing else, being then its only trace, and a device keeps those of
+ * level Info, which count nothing. No answer at all is a failure.
+ * @internal Exported for testing
+ */
 export function normalizeCompilationResult(data: any): CompilationResult {
     if (!data) {
         return { Success: false, ErrorCount: 0, WarningCount: 0, Messages: [] };
     }
     // The compile response may nest results under "Result"
     const r = data.Result || data;
+    // A single block answers with other names: CompileSuccess, and plain texts in Errors and Warnings.
+    if (typeof r.CompileSuccess === 'boolean') {
+        // TIA Portal ends the list with its own count, which is not one more fault. Alone, it is kept: it is the only trace.
+        const texts = (list: unknown, ErrorLevel: CompilationMessage['ErrorLevel']): CompilationMessage[] => {
+            const all = (Array.isArray(list) ? list : []).map(String);
+            const faults = all.filter(text => !isClosingCount(text));
+            return (faults.length ? faults : all).map(Description => ({ Path: '', Description, ErrorLevel }));
+        };
+        const errors = texts(r.Errors, 'Error');
+        const warnings = texts(r.Warnings, 'Warning');
+        return { Success: r.CompileSuccess, ErrorCount: errors.length, WarningCount: warnings.length, Messages: [...errors, ...warnings] };
+    }
+    const all = flattenMessages(r.Messages || r.messages || []);
+    const isClosing = (m: CompilationMessage) => m.ErrorLevel !== 'Info' && isClosingCount(m.Description);
+    // A device ends with one closing line per part, hardware and program, and TIA Portal counts each as one more fault.
+    // As for a block, the lines of a level stay when that level holds nothing else: they are then the only trace.
+    const dropped = all.filter(m => isClosing(m) && all.some(other => other.ErrorLevel === m.ErrorLevel && !isClosing(other)));
+    const count = (total: number, level: CompilationMessage['ErrorLevel']) =>
+        Math.max(0, total - dropped.filter(m => m.ErrorLevel === level).length);
+    const errorCount = r.ErrorCount ?? r.errorCount ?? 0;
     return {
-        Success: (r.State === 'Success' || r.State === 'success') && (r.ErrorCount ?? r.errorCount ?? 0) === 0,
-        ErrorCount: r.ErrorCount ?? r.errorCount ?? 0,
-        WarningCount: r.WarningCount ?? r.warningCount ?? 0,
-        Messages: flattenMessages(r.Messages || r.messages || []),
+        Success: (r.State === 'Success' || r.State === 'success') && errorCount === 0,
+        ErrorCount: count(errorCount, 'Error'),
+        WarningCount: count(r.WarningCount ?? r.warningCount ?? 0, 'Warning'),
+        Messages: all.filter(m => !dropped.includes(m)),
     };
 }
 
@@ -107,7 +152,8 @@ export function normalizeCompilationResult(data: any): CompilationResult {
 export function flattenMessages(messages: any[]): CompilationMessage[] {
     const result: CompilationMessage[] = [];
     for (const msg of messages) {
-        if (msg.Description || msg.description) {
+        // TIA groups messages under parents whose text is only a space.
+        if ((msg.Description || msg.description || '').trim()) {
             result.push({
                 Path: msg.Path || msg.path || '',
                 Description: msg.Description || msg.description || '',
@@ -132,10 +178,11 @@ export function mapState(state: string): 'Error' | 'Warning' | 'Info' {
     return 'Info';
 }
 
-/** Get block details (interface, networks with parts) for LAD/FBD viewing */
+/** Get block details (interface, networks with parts) for LAD/FBD viewing; pin names keep the letter case of TIA Portal */
 export async function getBlockDetails(deviceName: string, blockName: string): Promise<any> {
     const res = await client.get<any>(
-        `/api/devices/${enc(deviceName)}/blocks/${enc(blockName)}/content`
+        `/api/devices/${enc(deviceName)}/blocks/${enc(blockName)}/content`,
+        { namesUnder: 'Parameters' },
     );
     return res.Data;
 }

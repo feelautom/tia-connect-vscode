@@ -23,15 +23,12 @@ async function run() {
     assert.ok(tiaContainer, 'The T-IA Connect Activity Bar container must exist');
     assert.equal(tiaContainer.icon, 'resources/icons/tia-portal.svg');
     const tiaViews = manifest.contributes.views.tiaConnect;
-    assert.equal(
-        tiaViews.some((view) => view.id === 'tiaTestExplorer'),
-        false,
-        'PLC tests must use the native VS Code Test Explorer, not a contributed TreeView',
-    );
-    assert.equal(
-        tiaViews.some((view) => view.id === 'tiaVcsExplorer'),
-        false,
-        'VCS changes must use the native VS Code Source Control view, not a contributed TreeView',
+    // Project, versions and tests stay together in the T-IA Connect panel, in this order.
+    assert.deepEqual(tiaViews.map((view) => view.id), ['tiaProjectExplorer', 'tiaVcsExplorer', 'tiaTestExplorer']);
+    assert.deepEqual(
+        manifest.contributes.viewsContainers.secondarySidebar.map((container) => container.id),
+        ['tiaCopilot'],
+        'The Copilot panel must be declared on the right',
     );
     const contributedCommands = new Set(manifest.contributes.commands.map((command) => command.command));
     assert.equal([...contributedCommands].some((command) => command.startsWith('tiaConnect.vcsTree')), false);
@@ -45,8 +42,6 @@ async function run() {
 
     const commands = new Set(await vscode.commands.getCommands(true));
     for (const command of [
-        'tiaConnect.login',
-        'tiaConnect.logout',
         'tiaConnect.connect',
         'tiaConnect.showDashboard',
         'tiaConnect.compileDevice',
@@ -75,6 +70,8 @@ async function run() {
         const fs = require('node:fs');
         const path = require('node:path');
         assert.equal(fs.existsSync(path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, '.vscode', 'tia-connect.json')), false);
+        // Starting the extension must leave an untrusted folder exactly as it was.
+        assert.deepEqual(fs.readdirSync(vscode.workspace.workspaceFolders[0].uri.fsPath), ['README.md']);
     }
 }
 

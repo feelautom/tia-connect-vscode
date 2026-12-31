@@ -31,12 +31,6 @@ jobs:
         env:
           VSCE_PAT: fake
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vsix
-          path: "*.vsix"
-          retention-days: 30
-
   extension-host:
     needs: build
     runs-on: ubuntu-latest

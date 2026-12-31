@@ -1,22 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/utils/config', () => ({
-    getServerUrl: () => 'http://localhost:9000/',
-    getApiKey: () => 'Opaque+Secret/Key=',
-}));
-
 import {
     buildTelemetryPayload,
     categorizeApiPath,
     normalizeTelemetryError,
-    resetTelemetrySupportForTests,
     trackTelemetry,
 } from '../../src/telemetry/telemetry';
 
 describe('privacy-safe telemetry', () => {
     beforeEach(() => {
         vi.restoreAllMocks();
-        resetTelemetrySupportForTests();
     });
 
     it('serializes only allowlisted fields and bounds durations', () => {
@@ -65,40 +58,12 @@ describe('privacy-safe telemetry', () => {
         });
     });
 
-    it('keeps authentication material in headers and out of the payload', async () => {
-        const fetchMock = vi.fn().mockResolvedValue({ status: 202 });
-        vi.stubGlobal('fetch', fetchMock);
-
-        await trackTelemetry('VSCode_SignalRConnected', { success: true, mode: 'SignalR' });
-
-        const [url, options] = fetchMock.mock.calls[0];
-        expect(url).toBe('http://localhost:9000/api/telemetry/client-events');
-        expect(options.headers).toMatchObject({
-            'X-API-Key': 'Opaque+Secret/Key=',
-            'X-Client-Id': 'vscode/1.0.3-test',
-        });
-        expect(options.body).not.toContain('Opaque+Secret/Key=');
-        vi.unstubAllGlobals();
-    });
-
-    it('is non-blocking and disables an unsupported endpoint for the session', async () => {
-        const fetchMock = vi.fn().mockRejectedValueOnce(new Error('offline'))
-            .mockResolvedValueOnce({ status: 404 });
-        vi.stubGlobal('fetch', fetchMock);
-
-        await expect(trackTelemetry('VSCode_ExtensionActivated')).resolves.toBeUndefined();
-        await expect(trackTelemetry('VSCode_DesktopDetected')).resolves.toBeUndefined();
-        await expect(trackTelemetry('VSCode_DesktopConnected')).resolves.toBeUndefined();
-
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-        vi.unstubAllGlobals();
-    });
-
-    it('does not send an unknown runtime event name', async () => {
+    it('sends nothing, whatever the event, until the new list is approved', async () => {
         const fetchMock = vi.fn();
         vi.stubGlobal('fetch', fetchMock);
 
-        await trackTelemetry('SecretRawEvent' as any, { success: true });
+        await trackTelemetry('VSCode_ExtensionActivated', { success: true, mode: 'REST' });
+        await trackTelemetry('VSCode_CommandExecuted', { success: true, commandCategory: 'vcs' });
 
         expect(fetchMock).not.toHaveBeenCalled();
         vi.unstubAllGlobals();

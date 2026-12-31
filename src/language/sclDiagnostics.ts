@@ -41,7 +41,12 @@ export function createSclDiagnostics(context: vscode.ExtensionContext): vscode.D
     return collection;
 }
 
-function analyzeSclDocument(document: vscode.TextDocument): vscode.Diagnostic[] {
+/**
+ * Runs every syntax check on an SCL text and returns the problems to underline.
+ * These checks are local hints: TIA Portal alone decides whether the block compiles, so a doubtful text must stay silent.
+ * Exported for the tests.
+ */
+export function analyzeSclDocument(document: vscode.TextDocument): vscode.Diagnostic[] {
     const diagnostics: vscode.Diagnostic[] = [];
     const text = document.getText();
     const lines = text.split(/\r?\n/);
@@ -119,38 +124,100 @@ function checkUnmatchedBlockEnds(lines: string[], diagnostics: vscode.Diagnostic
     }
 }
 
+/** Lines whose text is free up to the end of the line: a region name or a title may hold a lone apostrophe or parenthesis. */
+const FREE_TEXT_RE = /^\s*(?:(?:END_)?REGION\b|TITLE\s*=)/i;
+
+/** What the scanner is inside of: plain code, or a comment that may continue on the next lines, with the mark that closes it. */
+type ScanState = 'code' | '*)' | '*/)';
+
+/**
+ * Underlines the parentheses that have no partner.
+ *
+ * A statement may span several lines, so the count runs over the whole statement and not over one line.
+ * Strings ('...', where $ escapes the next character), quoted names ("...") and comments (line, block and multilingual) are skipped,
+ * and so are the free texts (region names, titles).
+ * A `;` ends the statement: whatever is still open there is reported on the line that opened it, then the count starts
+ * again from zero, so that one mistake never spreads to the rest of the block.
+ * A line gets at most one "unmatched closing" error.
+ */
 function checkUnmatchedParentheses(lines: string[], diagnostics: vscode.Diagnostic[]): void {
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        // Skip comment lines
-        if (line.trim().startsWith('//')) { continue; }
+    let state: ScanState = 'code';
+    // How many (* *) comments are open: TIA Portal accepts a comment inside a comment, and only the outer mark ends it.
+    let depth = 0;
+    // Line number of each parenthesis still open in the current statement.
+    let open: number[] = [];
 
-        // Remove string literals and comments before counting
-        const cleaned = line
-            .replace(/'[^']*'/g, '')  // Remove string literals
-            .replace(/\/\/.*$/, '');    // Remove line comments
-
-        let depth = 0;
-        for (const ch of cleaned) {
-            if (ch === '(') { depth++; }
-            else if (ch === ')') { depth--; }
-            if (depth < 0) {
-                diagnostics.push(new vscode.Diagnostic(
-                    new vscode.Range(i, 0, i, line.length),
-                    'Unmatched closing parenthesis',
-                    vscode.DiagnosticSeverity.Error,
-                ));
-                break;
-            }
-        }
-        if (depth > 0) {
+    const reportOpen = () => {
+        for (const line of new Set(open)) {
+            const count = open.filter(l => l === line).length;
             diagnostics.push(new vscode.Diagnostic(
-                new vscode.Range(i, 0, i, line.length),
-                `${depth} unclosed parenthesis(es) on this line`,
+                new vscode.Range(line, 0, line, lines[line].length),
+                `${count} unclosed parenthesis(es) on this line`,
                 vscode.DiagnosticSeverity.Warning,
             ));
         }
+        open = [];
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (state === 'code' && FREE_TEXT_RE.test(line)) { continue; }
+        let extraClosingReported = false;
+        let c = 0;
+        while (c < line.length) {
+            if (state !== 'code') {
+                const end = line.indexOf(state, c);
+                const nested = state === '*)' ? line.indexOf('(*', c) : -1;
+                if (nested >= 0 && (end < 0 || nested < end)) { depth++; c = nested + 2; continue; }
+                if (end < 0) { break; }
+                c = end + state.length;
+                if (--depth === 0) { state = 'code'; }
+                continue;
+            }
+            if (line.startsWith('//', c)) { break; }
+            // The longer mark is tested first; both comments start with a parenthesis that must not be counted.
+            if (line.startsWith('(/*', c)) { state = '*/)'; depth = 1; c += 3; continue; }
+            if (line.startsWith('(*', c)) { state = '*)'; depth = 1; c += 2; continue; }
+
+            const ch = line[c];
+            if (ch === '\'' || ch === '"') {
+                c = skipQuoted(line, c);
+                continue;
+            }
+            if (ch === '(') {
+                open.push(i);
+            } else if (ch === ')') {
+                if (open.length > 0) {
+                    open.pop();
+                } else if (!extraClosingReported) {
+                    extraClosingReported = true;
+                    diagnostics.push(new vscode.Diagnostic(
+                        new vscode.Range(i, 0, i, line.length),
+                        'Unmatched closing parenthesis',
+                        vscode.DiagnosticSeverity.Error,
+                    ));
+                }
+            } else if (ch === ';') {
+                reportOpen();
+            }
+            c++;
+        }
     }
+    reportOpen();
+}
+
+/**
+ * Returns the index just after the string or quoted name that starts at `start`.
+ * Neither can span two lines in SCL: without a closing quote the rest of the line is skipped, and the next line is read as code.
+ */
+function skipQuoted(line: string, start: number): number {
+    const quote = line[start];
+    for (let c = start + 1; c < line.length; c++) {
+        // $ is the SCL escape character in strings ($' and $$); it has no special meaning in a quoted name.
+        if (quote === '\'' && line[c] === '$') { c++; continue; }
+        if (line[c] === quote) { return c + 1; }
+    }
+    return line.length;
 }
 
 function checkControlFlowBlocks(lines: string[], diagnostics: vscode.Diagnostic[]): void {

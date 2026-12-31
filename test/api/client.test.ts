@@ -68,12 +68,14 @@ describe('TiaClient business responses', () => {
         (workspace as any).isTrusted = true;
     });
 
-    it('rejects mutating requests before network access in restricted mode', async () => {
+    it('rejects every request before network access in restricted mode', async () => {
         (workspace as any).isTrusted = false;
         const fetchMock = vi.fn();
         vi.stubGlobal('fetch', fetchMock);
 
         await expect(new TiaClient().post('/api/project/save')).rejects.toThrow('trusted workspace');
+        // A read sends the key and brings back the project, so it is refused as well.
+        await expect(new TiaClient().get('/api/projects/overview')).rejects.toThrow('trusted workspace');
         expect(fetchMock).not.toHaveBeenCalled();
         vi.unstubAllGlobals();
     });

@@ -2,9 +2,10 @@
   "name": "tia-connect-vscode",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.3",
+  "version": "2.0.0",
   "publisher": "FEELAUTOM",
   "license": "Elastic-2.0",
+  "pricing": "Free",
   "icon": "resources/icons/icon.png",
   "engines": {
     "vscode": "^1.85.0"
@@ -23,7 +24,8 @@
     "industrial"
   ],
   "activationEvents": [
-    "onView:tiaProjectExplorer"
+    "onView:tiaProjectExplorer",
+    "onWalkthrough:tiaConnect.start"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -32,6 +34,7 @@
       "properties": {
         "tiaConnect.serverUrl": {
           "type": "string",
+          "scope": "machine",
           "default": "http://localhost:9000",
           "description": "%config.serverUrl.description%"
         },
@@ -72,6 +75,7 @@
         },
         "tiaConnect.executablePath": {
           "type": "string",
+          "scope": "machine",
           "default": "C:\\Program Files\\FeelAutomCorp\\TiaConnect\\TiaPortalApi.App.exe",
           "description": "%config.executablePath.description%"
         },
@@ -82,18 +86,11 @@
         }
       }
     },
-    "chatParticipants": [
-      {
-        "id": "tia.connect",
-        "name": "tia",
-        "fullName": "T-IA Connect",
-        "description": "TIA Portal automation assistant — create, edit, compile, test and deploy PLC programs",
-        "isSticky": true
-      }
-    ],
     "languageModelTools": [
       {
         "name": "tia_get_project_overview",
+        "toolReferenceName": "tia_get_project_overview",
+        "canBeReferencedInPrompt": true,
         "displayName": "Get Project Overview",
         "modelDescription": "Get the current TIA Portal project overview including name, path, and list of devices",
         "inputSchema": {
@@ -103,6 +100,8 @@
       },
       {
         "name": "tia_list_devices",
+        "toolReferenceName": "tia_list_devices",
+        "canBeReferencedInPrompt": true,
         "displayName": "List Devices",
         "modelDescription": "List all devices (PLCs, HMIs) in the current TIA Portal project",
         "inputSchema": {
@@ -112,6 +111,8 @@
       },
       {
         "name": "tia_save_project",
+        "toolReferenceName": "tia_save_project",
+        "canBeReferencedInPrompt": true,
         "displayName": "Save Project",
         "modelDescription": "Save the current TIA Portal project",
         "inputSchema": {
@@ -121,6 +122,8 @@
       },
       {
         "name": "tia_list_blocks",
+        "toolReferenceName": "tia_list_blocks",
+        "canBeReferencedInPrompt": true,
         "displayName": "List Blocks",
         "modelDescription": "List all program blocks (OB, FB, FC, DB) for a TIA Portal PLC device. Returns block tree with names, types, numbers and programming languages.",
         "inputSchema": {
@@ -138,6 +141,8 @@
       },
       {
         "name": "tia_get_block_content",
+        "toolReferenceName": "tia_get_block_content",
+        "canBeReferencedInPrompt": true,
         "displayName": "Get Block Content",
         "modelDescription": "Get full block content including interface, networks, raw XML and source text for a specific block",
         "inputSchema": {
@@ -160,6 +165,8 @@
       },
       {
         "name": "tia_get_block_source",
+        "toolReferenceName": "tia_get_block_source",
+        "canBeReferencedInPrompt": true,
         "displayName": "Get Block Source",
         "modelDescription": "Get the SCL or STL source code text of a block via GenerateSource. Use this to read editable code.",
         "inputSchema": {
@@ -182,6 +189,8 @@
       },
       {
         "name": "tia_create_block",
+        "toolReferenceName": "tia_create_block",
+        "canBeReferencedInPrompt": true,
         "displayName": "Create Block",
         "modelDescription": "Create a new program block (FB, FC, OB, DB) in TIA Portal. Specify blockType, name and language.",
         "inputSchema": {
@@ -227,6 +236,8 @@
       },
       {
         "name": "tia_import_scl",
+        "toolReferenceName": "tia_import_scl",
+        "canBeReferencedInPrompt": true,
         "displayName": "Import SCL Source",
         "modelDescription": "Import SCL source code into TIA Portal. The source is compiled as an external source. Include full SCL with FUNCTION/FUNCTION_BLOCK/DATA_BLOCK headers.",
         "inputSchema": {
@@ -253,8 +264,10 @@
       },
       {
         "name": "tia_export_block",
+        "toolReferenceName": "tia_export_block",
+        "canBeReferencedInPrompt": true,
         "displayName": "Export Block",
-        "modelDescription": "Export a block from TIA Portal as XML or other format",
+        "modelDescription": "Export a block from TIA Portal as SimaticML XML",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -265,10 +278,6 @@
             "block": {
               "type": "string",
               "description": "Block name"
-            },
-            "format": {
-              "type": "string",
-              "description": "Export format (xml, scl)"
             }
           },
           "required": [
@@ -279,6 +288,8 @@
       },
       {
         "name": "tia_delete_block",
+        "toolReferenceName": "tia_delete_block",
+        "canBeReferencedInPrompt": true,
         "displayName": "Delete Block",
         "modelDescription": "Delete a program block from TIA Portal",
         "inputSchema": {
@@ -301,6 +312,8 @@
       },
       {
         "name": "tia_compile_device",
+        "toolReferenceName": "tia_compile_device",
+        "canBeReferencedInPrompt": true,
         "displayName": "Compile Device",
         "modelDescription": "Compile all software on a PLC device. Returns error/warning count and messages.",
         "inputSchema": {
@@ -318,6 +331,8 @@
       },
       {
         "name": "tia_compile_block",
+        "toolReferenceName": "tia_compile_block",
+        "canBeReferencedInPrompt": true,
         "displayName": "Compile Block",
         "modelDescription": "Compile a single block (faster than full device compilation)",
         "inputSchema": {
@@ -340,6 +355,8 @@
       },
       {
         "name": "tia_list_tag_tables",
+        "toolReferenceName": "tia_list_tag_tables",
+        "canBeReferencedInPrompt": true,
         "displayName": "List Tag Tables",
         "modelDescription": "List all PLC tag tables for a device",
         "inputSchema": {
@@ -357,6 +374,8 @@
       },
       {
         "name": "tia_list_tags",
+        "toolReferenceName": "tia_list_tags",
+        "canBeReferencedInPrompt": true,
         "displayName": "List Tags",
         "modelDescription": "List all tags in a specific tag table with names, data types, addresses and comments",
         "inputSchema": {
@@ -379,6 +398,8 @@
       },
       {
         "name": "tia_create_tag",
+        "toolReferenceName": "tia_create_tag",
+        "canBeReferencedInPrompt": true,
         "displayName": "Create Tag",
         "modelDescription": "Create a new PLC tag in a tag table",
         "inputSchema": {
@@ -420,6 +441,8 @@
       },
       {
         "name": "tia_list_udts",
+        "toolReferenceName": "tia_list_udts",
+        "canBeReferencedInPrompt": true,
         "displayName": "List UDTs",
         "modelDescription": "List all User Defined Types (UDTs) for a device",
         "inputSchema": {
@@ -437,8 +460,10 @@
       },
       {
         "name": "tia_get_cross_references",
+        "toolReferenceName": "tia_get_cross_references",
+        "canBeReferencedInPrompt": true,
         "displayName": "Get Cross References",
-        "modelDescription": "Get cross-references for a block — shows where it is used and what it references",
+        "modelDescription": "Get cross-references for a block: shows where it is used and what it references",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -459,6 +484,8 @@
       },
       {
         "name": "tia_download_to_plc",
+        "toolReferenceName": "tia_download_to_plc",
+        "canBeReferencedInPrompt": true,
         "displayName": "Download to PLC",
         "modelDescription": "Download the program to a PLC or PLCSim instance",
         "inputSchema": {
@@ -484,6 +511,8 @@
       },
       {
         "name": "tia_go_online",
+        "toolReferenceName": "tia_go_online",
+        "canBeReferencedInPrompt": true,
         "displayName": "Go Online",
         "modelDescription": "Establish online connection to a PLC",
         "inputSchema": {
@@ -501,6 +530,8 @@
       },
       {
         "name": "tia_go_offline",
+        "toolReferenceName": "tia_go_offline",
+        "canBeReferencedInPrompt": true,
         "displayName": "Go Offline",
         "modelDescription": "Disconnect online connection from a PLC",
         "inputSchema": {
@@ -518,8 +549,10 @@
       },
       {
         "name": "tia_plcsim_status",
+        "toolReferenceName": "tia_plcsim_status",
+        "canBeReferencedInPrompt": true,
         "displayName": "PLCSim Status",
-        "modelDescription": "Get PLCSim Advanced simulation status — check if simulator is running and instances available",
+        "modelDescription": "Get PLCSim Advanced simulation status: check if simulator is running and instances available",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -527,6 +560,8 @@
       },
       {
         "name": "tia_plcsim_read_tag",
+        "toolReferenceName": "tia_plcsim_read_tag",
+        "canBeReferencedInPrompt": true,
         "displayName": "PLCSim Read Tag",
         "modelDescription": "Read a tag value from PLCSim simulation",
         "inputSchema": {
@@ -544,6 +579,8 @@
       },
       {
         "name": "tia_plcsim_write_tag",
+        "toolReferenceName": "tia_plcsim_write_tag",
+        "canBeReferencedInPrompt": true,
         "displayName": "PLCSim Write Tag",
         "modelDescription": "Write a value to a tag in PLCSim simulation",
         "inputSchema": {
@@ -566,25 +603,21 @@
       },
       {
         "name": "tia_run_tests",
+        "toolReferenceName": "tia_run_tests",
+        "canBeReferencedInPrompt": true,
         "displayName": "Run PLC Tests",
-        "modelDescription": "Run PLC unit tests via PLCSim. Returns test results with pass/fail status for each test case.",
+        "modelDescription": "Run all the PLC unit tests of the current project (Test Harness). Returns the job that runs them.",
         "inputSchema": {
           "type": "object",
-          "properties": {
-            "device": {
-              "type": "string",
-              "description": "Device name"
-            }
-          },
-          "required": [
-            "device"
-          ]
+          "properties": {}
         }
       },
       {
         "name": "tia_vcs_status",
+        "toolReferenceName": "tia_vcs_status",
+        "canBeReferencedInPrompt": true,
         "displayName": "VCS Status",
-        "modelDescription": "Get version control status — pending changes, last commit info",
+        "modelDescription": "Get version control status: pending changes, last commit info",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -592,6 +625,8 @@
       },
       {
         "name": "tia_vcs_commit",
+        "toolReferenceName": "tia_vcs_commit",
+        "canBeReferencedInPrompt": true,
         "displayName": "VCS Commit",
         "modelDescription": "Commit pending changes to version control",
         "inputSchema": {
@@ -609,15 +644,27 @@
       },
       {
         "name": "tia_vcs_diff",
+        "toolReferenceName": "tia_vcs_diff",
+        "canBeReferencedInPrompt": true,
         "displayName": "VCS Diff",
-        "modelDescription": "Get diff of pending changes in version control",
+        "modelDescription": "Show what changed in the project between an earlier commit and the last commit.",
         "inputSchema": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "from": {
+              "type": "string",
+              "description": "Commit SHA to compare with the last commit (HEAD), as listed in the commit history"
+            }
+          },
+          "required": [
+            "from"
+          ]
         }
       },
       {
         "name": "tia_pipeline_list",
+        "toolReferenceName": "tia_pipeline_list",
+        "canBeReferencedInPrompt": true,
         "displayName": "List Pipelines",
         "modelDescription": "List available CI/CD pipelines",
         "inputSchema": {
@@ -627,6 +674,8 @@
       },
       {
         "name": "tia_pipeline_run",
+        "toolReferenceName": "tia_pipeline_run",
+        "canBeReferencedInPrompt": true,
         "displayName": "Run Pipeline",
         "modelDescription": "Execute a CI/CD pipeline by name",
         "inputSchema": {
@@ -644,6 +693,8 @@
       },
       {
         "name": "tia_search_catalog",
+        "toolReferenceName": "tia_search_catalog",
+        "canBeReferencedInPrompt": true,
         "displayName": "Search Hardware Catalog",
         "modelDescription": "Search the TIA Portal hardware catalog for modules, CPUs, I/O cards by keyword or order number",
         "inputSchema": {
@@ -661,6 +712,8 @@
       },
       {
         "name": "tia_add_device",
+        "toolReferenceName": "tia_add_device",
+        "canBeReferencedInPrompt": true,
         "displayName": "Add Device",
         "modelDescription": "Add a new device (PLC, HMI) to the project by order number",
         "inputSchema": {
@@ -694,6 +747,25 @@
         "category": "T-IA Connect",
         "icon": "$(plug)",
         "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tiaConnect.enterApiKey",
+        "title": "%command.enterApiKey%",
+        "category": "T-IA Connect",
+        "icon": "$(key)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tiaConnect.getTiaConnect",
+        "title": "%command.getTiaConnect%",
+        "category": "T-IA Connect",
+        "icon": "$(desktop-download)"
+      },
+      {
+        "command": "tiaConnect.showGuide",
+        "title": "%command.showGuide%",
+        "category": "T-IA Connect",
+        "icon": "$(list-ordered)"
       },
       {
         "command": "tiaConnect.disconnect",
@@ -805,6 +877,20 @@
         "title": "%command.testRunAll%",
         "category": "T-IA Connect Tests",
         "icon": "$(run-all)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tiaConnect.testRunSingle",
+        "title": "%command.testRunSingle%",
+        "category": "T-IA Connect Tests",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tiaConnect.testShowResult",
+        "title": "%command.testShowResult%",
+        "category": "T-IA Connect Tests",
+        "icon": "$(open-preview)",
         "enablement": "isWorkspaceTrusted"
       },
       {
@@ -933,34 +1019,6 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "tiaConnect.exportHmiScreen",
-        "title": "%command.exportHmiScreen%",
-        "category": "T-IA Connect",
-        "icon": "$(export)",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
-        "command": "tiaConnect.importHmiScreen",
-        "title": "%command.importHmiScreen%",
-        "category": "T-IA Connect",
-        "icon": "$(import)",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
-        "command": "tiaConnect.exportHmiAll",
-        "title": "%command.exportHmiAll%",
-        "category": "T-IA Connect",
-        "icon": "$(cloud-download)",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
-        "command": "tiaConnect.importHmiAll",
-        "title": "%command.importHmiAll%",
-        "category": "T-IA Connect",
-        "icon": "$(cloud-upload)",
-        "enablement": "isWorkspaceTrusted"
-      },
-      {
         "command": "tiaConnect.exportHwConfig",
         "title": "%command.exportHwConfig%",
         "category": "T-IA Connect",
@@ -1030,24 +1088,6 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "tiaConnect.login",
-        "title": "%command.login%",
-        "category": "T-IA Connect",
-        "icon": "$(sign-in)"
-      },
-      {
-        "command": "tiaConnect.register",
-        "title": "%command.register%",
-        "category": "T-IA Connect",
-        "icon": "$(person-add)"
-      },
-      {
-        "command": "tiaConnect.logout",
-        "title": "%command.logout%",
-        "category": "T-IA Connect",
-        "icon": "$(sign-out)"
-      },
-      {
         "command": "tiaConnect.copilotClear",
         "title": "%command.copilotClear%",
         "category": "T-IA Connect",
@@ -1070,7 +1110,7 @@
           "icon": "resources/icons/tia-portal.svg"
         }
       ],
-      "panel": [
+      "secondarySidebar": [
         {
           "id": "tiaCopilot",
           "title": "T-IA Copilot",
@@ -1083,6 +1123,16 @@
         {
           "id": "tiaProjectExplorer",
           "name": "%view.projectExplorer%"
+        },
+        {
+          "id": "tiaVcsExplorer",
+          "name": "%view.vcsExplorer%",
+          "when": "tiaConnect.connected"
+        },
+        {
+          "id": "tiaTestExplorer",
+          "name": "%view.testExplorer%",
+          "when": "tiaConnect.connected"
         }
       ],
       "tiaCopilot": [
@@ -1093,34 +1143,174 @@
         }
       ]
     },
+    "walkthroughs": [
+      {
+        "id": "tiaConnect.start",
+        "title": "%walkthrough.title%",
+        "description": "%walkthrough.description%",
+        "steps": [
+          {
+            "id": "install",
+            "title": "%walkthrough.install.title%",
+            "description": "%walkthrough.install.description%",
+            "media": {
+              "markdown": "resources/walkthrough/install.md"
+            },
+            "completionEvents": [
+              "onContext:tiaConnect.serverInstalled"
+            ]
+          },
+          {
+            "id": "start",
+            "title": "%walkthrough.start.title%",
+            "description": "%walkthrough.start.description%",
+            "media": {
+              "markdown": "resources/walkthrough/start.md"
+            },
+            "completionEvents": [
+              "onContext:tiaConnect.serverRunning"
+            ]
+          },
+          {
+            "id": "link",
+            "title": "%walkthrough.link.title%",
+            "description": "%walkthrough.link.description%",
+            "media": {
+              "markdown": "resources/walkthrough/link.md"
+            },
+            "completionEvents": [
+              "onContext:tiaConnect.accessAccepted"
+            ]
+          },
+          {
+            "id": "project",
+            "title": "%walkthrough.project.title%",
+            "description": "%walkthrough.project.description%",
+            "media": {
+              "markdown": "resources/walkthrough/project.md"
+            },
+            "completionEvents": [
+              "onContext:tiaConnect.projectOpen"
+            ]
+          }
+        ]
+      }
+    ],
     "viewsWelcome": [
       {
         "view": "tiaProjectExplorer",
-        "contents": "%welcome.notAuthenticated%",
-        "when": "!tiaConnect.authenticated"
+        "contents": "%welcome.restricted%",
+        "when": "!isWorkspaceTrusted"
       },
       {
         "view": "tiaProjectExplorer",
-        "contents": "%welcome.serverNotInstalled%",
-        "when": "tiaConnect.authenticated && tiaConnect.serverNotInstalled"
+        "contents": "%welcome.install%",
+        "when": "isWorkspaceTrusted && tiaConnect.setupChecked && !tiaConnect.connected && tiaConnect.serverNotInstalled"
       },
       {
         "view": "tiaProjectExplorer",
-        "contents": "%welcome.serverNotRunning%",
-        "when": "tiaConnect.authenticated && tiaConnect.serverNotRunning && !tiaConnect.serverNotInstalled"
+        "contents": "%welcome.start%",
+        "when": "isWorkspaceTrusted && tiaConnect.setupChecked && !tiaConnect.connected && !tiaConnect.serverNotInstalled && tiaConnect.serverNotRunning"
       },
       {
         "view": "tiaProjectExplorer",
-        "contents": "%welcome.notConnected%",
-        "when": "tiaConnect.authenticated && !tiaConnect.connected && !tiaConnect.serverNotRunning"
+        "contents": "%welcome.license%",
+        "when": "isWorkspaceTrusted && tiaConnect.setupChecked && !tiaConnect.connected && tiaConnect.serverRunning && tiaConnect.licenseRefused"
+      },
+      {
+        "view": "tiaProjectExplorer",
+        "contents": "%welcome.link%",
+        "when": "isWorkspaceTrusted && tiaConnect.setupChecked && !tiaConnect.connected && tiaConnect.serverRunning && !tiaConnect.licenseRefused"
       },
       {
         "view": "tiaProjectExplorer",
         "contents": "%welcome.noProject%",
-        "when": "tiaConnect.authenticated && tiaConnect.connected"
+        "when": "isWorkspaceTrusted && tiaConnect.connected && !tiaConnect.projectOpen"
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "tiaConnect.openBlock",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.compileBlock",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportBlock",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.showCrossReferences",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.openTagTable",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.openUdt",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.openWatchTable",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportTagsCsv",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportTagsXlsx",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportTagsXml",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.importTagsCsv",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.importTagsXlsx",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportUdt",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.importUdt",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportWatchTable",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.exportHwConfig",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.importHwConfig",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.vcsDiffFile",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.testRunSingle",
+          "when": "false"
+        },
+        {
+          "command": "tiaConnect.testShowResult",
+          "when": "false"
+        }
+      ],
       "scm/title": [
         {
           "command": "tiaConnect.vcsInit",
@@ -1172,9 +1362,29 @@
           "group": "navigation"
         },
         {
-          "command": "tiaConnect.logout",
-          "when": "view == tiaProjectExplorer && tiaConnect.authenticated",
-          "group": "navigation"
+          "command": "tiaConnect.vcsExportPreview",
+          "when": "view == tiaVcsExplorer && tiaConnect.vcsInitialized",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaConnect.vcsCommit",
+          "when": "view == tiaVcsExplorer && tiaConnect.vcsInitialized",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaConnect.vcsRefresh",
+          "when": "view == tiaVcsExplorer && tiaConnect.hasVcs",
+          "group": "navigation@3"
+        },
+        {
+          "command": "tiaConnect.testRunAll",
+          "when": "view == tiaTestExplorer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaConnect.testRefresh",
+          "when": "view == tiaTestExplorer",
+          "group": "navigation@2"
         },
         {
           "command": "tiaConnect.connect",
@@ -1203,6 +1413,16 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "tiaConnect.testRunSingle",
+          "when": "view == tiaTestExplorer && viewItem =~ /^plcTest/",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaConnect.testShowResult",
+          "when": "view == tiaTestExplorer && viewItem == plcTestWithResult",
+          "group": "inline@2"
+        },
         {
           "command": "tiaConnect.openBlock",
           "when": "view == tiaProjectExplorer && viewItem =~ /^block-(scl|stl)$/",
@@ -1247,16 +1467,6 @@
           "command": "tiaConnect.detectOrphans",
           "when": "view == tiaProjectExplorer && viewItem == device",
           "group": "2_export"
-        },
-        {
-          "command": "tiaConnect.exportHmiAll",
-          "when": "view == tiaProjectExplorer && viewItem == device",
-          "group": "3_hmi"
-        },
-        {
-          "command": "tiaConnect.importHmiAll",
-          "when": "view == tiaProjectExplorer && viewItem == device",
-          "group": "3_hmi"
         },
         {
           "command": "tiaConnect.exportHwConfig",
@@ -1397,7 +1607,6 @@
   },
   "extensionDependencies": [],
   "capabilities": {
-    "uriHandler": true,
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "%workspaceTrust.description%",
@@ -1419,18 +1628,17 @@
     "watch": "node esbuild.mjs --watch",
     "test": "vitest run",
     "test:integration": "node test/integration/runTest.cjs",
-    "test:integration:fr": "node test/integration/runTest.cjs",
+    "test:integration:fr": "node test/integration/runTest.cjs --locale=fr",
     "test:watch": "vitest",
     "lint": "eslint src/",
-    "package": "npx @vscode/vsce package",
-    "release:dry-run": "node scripts/release/validate-release.mjs --allow-no-go",
-    "release:validate": "node scripts/release/validate-release.mjs",
+    "package": "vsce package",
     "test:integration:untrusted": "node test/integration/runTest.cjs --untrusted"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
     "@types/vscode": "^1.85.0",
     "@vscode/test-electron": "2.5.2",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "^0.28.0",
     "eslint": "^9.0.0",
     "typescript": "^5.5.0",

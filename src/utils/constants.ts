@@ -18,9 +18,19 @@ export const COMMANDS = {
 
 export const CONTEXT_KEYS = {
     connected: 'tiaConnect.connected',
-    authenticated: 'tiaConnect.authenticated',
-    serverNotRunning: 'tiaConnect.serverNotRunning',
+    /** A first detection pass has run; the panel stays empty until then instead of showing a wrong step. */
+    setupChecked: 'tiaConnect.setupChecked',
+    serverInstalled: 'tiaConnect.serverInstalled',
     serverNotInstalled: 'tiaConnect.serverNotInstalled',
+    serverRunning: 'tiaConnect.serverRunning',
+    serverNotRunning: 'tiaConnect.serverNotRunning',
+    /** T-IA Connect accepted the key and reported a valid licence. */
+    accessAccepted: 'tiaConnect.accessAccepted',
+    /** T-IA Connect wants a key that the extension does not have, or refused the stored one. */
+    needsKey: 'tiaConnect.needsKey',
+    /** T-IA Connect accepted the key but has no valid licence. */
+    licenseRefused: 'tiaConnect.licenseRefused',
+    projectOpen: 'tiaConnect.projectOpen',
     vcsInitialized: 'tiaConnect.vcsInitialized',
     vcsHasRemote: 'tiaConnect.vcsHasRemote',
     hasVcs: 'tiaConnect.hasVcs',

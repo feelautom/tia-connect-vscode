@@ -3,15 +3,28 @@ import { getWatchTableDetails } from '../api/tags';
 import { WatchTableDetail } from '../api/types';
 import { log, logError } from '../views/outputChannel';
 import { createWebviewWithHeartbeat } from '../utils/webviewHelper';
+import { openOnce, tabKey } from '../utils/singleOpening';
 
 const openPanels = new Map<string, vscode.WebviewPanel>();
 
-export async function openWatchTableWebview(
+/** Opens the watch table in a tab, or brings its open tab to the front. A double-click opens a single tab. */
+export function openWatchTableWebview(
     deviceName: string,
     tableName: string,
 ): Promise<void> {
-    const panelKey = `watch:${deviceName}:${tableName}`;
+    const panelKey = tabKey('watch', deviceName, tableName);
+    return openOnce(panelKey, () => showWatchTablePanel(panelKey, deviceName, tableName));
+}
 
+/**
+ * Reveals the open tab, or loads the data and creates the tab. Data that cannot be read gives a tab with the reason; a
+ * tab VS Code cannot display is reported by the helper and not kept.
+ */
+async function showWatchTablePanel(
+    panelKey: string,
+    deviceName: string,
+    tableName: string,
+): Promise<void> {
     const existing = openPanels.get(panelKey);
     if (existing) {
         existing.reveal(vscode.ViewColumn.One);

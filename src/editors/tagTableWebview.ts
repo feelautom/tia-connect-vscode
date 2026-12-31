@@ -3,15 +3,28 @@ import { getTagsInTable } from '../api/tags';
 import { TagInfo } from '../api/types';
 import { log, logError } from '../views/outputChannel';
 import { createWebviewWithHeartbeat } from '../utils/webviewHelper';
+import { openOnce, tabKey } from '../utils/singleOpening';
 
 const openPanels = new Map<string, vscode.WebviewPanel>();
 
-export async function openTagTableWebview(
+/** Opens the tag table in a tab, or brings its open tab to the front. A double-click opens a single tab. */
+export function openTagTableWebview(
     deviceName: string,
     tableName: string,
 ): Promise<void> {
-    const panelKey = `tags:${deviceName}:${tableName}`;
+    const panelKey = tabKey('tags', deviceName, tableName);
+    return openOnce(panelKey, () => showTagTablePanel(panelKey, deviceName, tableName));
+}
 
+/**
+ * Reveals the open tab, or loads the data and creates the tab. Data that cannot be read gives a tab with the reason; a
+ * tab VS Code cannot display is reported by the helper and not kept.
+ */
+async function showTagTablePanel(
+    panelKey: string,
+    deviceName: string,
+    tableName: string,
+): Promise<void> {
     const existing = openPanels.get(panelKey);
     if (existing) {
         existing.reveal(vscode.ViewColumn.One);

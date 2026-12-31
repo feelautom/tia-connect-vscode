@@ -10,7 +10,9 @@ import {
     getTagTables, getUdts, getWatchTables,
 } from '../api/tags';
 import { getProjectOverview } from '../api/project';
+import { isExistingTagsRefusal } from '../api/errors';
 import { log, logError, showOutput } from '../views/outputChannel';
+import { exportFileUri } from '../utils/exportFile';
 
 export function registerExportImportCommands(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
@@ -47,7 +49,7 @@ async function doExportTagTable(item: TiaTreeItem, format: 'csv' | 'xlsx' | 'xml
 
     const ext = format === 'csv' ? 'csv' : format === 'xlsx' ? 'xlsx' : 'xml';
     const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(`${item.tagTableName}.${ext}`),
+        defaultUri: exportFileUri(`${item.tagTableName}.${ext}`),
         filters: { [`${format.toUpperCase()} files`]: [ext] },
     });
     if (!uri) { return; }
@@ -73,6 +75,12 @@ async function doExportTagTable(item: TiaTreeItem, format: 'csv' | 'xlsx' | 'xml
 
 // ─── Tag Table Import ────────────────────────────────────────────
 
+/**
+ * Imports the tags of a file chosen by the user into the selected table; existing tags are replaced only with the
+ * user's agreement. For CSV, T-IA Connect refuses the file first and the user decides with the names in view; for
+ * Excel, the question comes before the import. Declining changes nothing. Any other refusal is shown as T-IA Connect
+ * worded it. The explorer is refreshed after a success.
+ */
 async function doImportTags(item: TiaTreeItem, format: 'csv' | 'xlsx'): Promise<void> {
     if (!item.deviceName || !item.tagTableName) { return; }
 
@@ -83,17 +91,37 @@ async function doImportTags(item: TiaTreeItem, format: 'csv' | 'xlsx'): Promise<
     });
     if (!uris || uris.length === 0) { return; }
 
+    // T-IA Connect 3.0.0 replaces the tags of the same name in Excel files without a refusal, so the question comes
+    // before the import and the answer covers every version.
+    if (format === 'xlsx') {
+        const go = l10n.t('Import');
+        const choice = await vscode.window.showWarningMessage(
+            l10n.t('Tags of "{0}" that also exist in this Excel file will be replaced. Import it?', item.tagTableName),
+            { modal: true }, go);
+        if (choice !== go) { return; }
+    }
+
+    const send = (overwrite: boolean): Promise<void> => format === 'csv'
+        ? importTagsCsv(item.deviceName!, item.tagTableName!, uris[0].fsPath, overwrite)
+        : importTagsXlsx(item.deviceName!, item.tagTableName!, uris[0].fsPath);
+    const run = (overwrite: boolean): Thenable<void> => vscode.window.withProgress(
+        { location: { viewId: 'tiaProjectExplorer' }, title: l10n.t('Importing tags into {0}...', item.tagTableName!) },
+        () => send(overwrite)
+    );
     try {
-        await vscode.window.withProgress(
-            { location: { viewId: 'tiaProjectExplorer' }, title: l10n.t('Importing tags into {0}...', item.tagTableName!) },
-            async () => {
-                if (format === 'csv') {
-                    await importTagsCsv(item.deviceName!, item.tagTableName!, uris[0].fsPath);
-                } else {
-                    await importTagsXlsx(item.deviceName!, item.tagTableName!, uris[0].fsPath);
-                }
-            }
-        );
+        try {
+            await run(false);
+        } catch (err) {
+            if (!isExistingTagsRefusal(err)) { throw err; }
+            // Nothing has been written yet. Replacing tags changes the user's program, so only an explicit choice does it.
+            const replace = l10n.t('Replace');
+            const names = err.message.replace(/\s*Rename these rows.*$/s, '');
+            const choice = await vscode.window.showWarningMessage(
+                l10n.t('Some tags of this file already exist in "{0}". Replace them with those of the file?', item.tagTableName!),
+                { modal: true, detail: names }, replace);
+            if (choice !== replace) { return; }
+            await run(true);
+        }
         vscode.window.showInformationMessage(l10n.t('Tags imported into "{0}" successfully.', item.tagTableName!));
         log(`Imported tags into "${item.tagTableName}" from ${uris[0].fsPath}`);
         vscode.commands.executeCommand('tiaConnect.refreshProject');
@@ -110,7 +138,7 @@ async function doExportUdt(item: TiaTreeItem): Promise<void> {
     const udtName = item.label;
 
     const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(`${udtName}.xml`),
+        defaultUri: exportFileUri(`${udtName}.xml`),
         filters: { 'XML files': ['xml'] },
     });
     if (!uri) { return; }
@@ -171,7 +199,7 @@ async function doExportWatchTable(item: TiaTreeItem): Promise<void> {
     if (!item.deviceName || !item.watchTableName) { return; }
 
     const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(`${item.watchTableName}.xml`),
+        defaultUri: exportFileUri(`${item.watchTableName}.xml`),
         filters: { 'XML files': ['xml'] },
     });
     if (!uri) { return; }
@@ -255,6 +283,7 @@ async function doExportAll(item?: TiaTreeItem): Promise<void> {
                 }
             } catch (err) {
                 logError('  Failed to list tag tables', err);
+                errors++;
             }
 
             // 2. UDTs → XML
@@ -273,6 +302,7 @@ async function doExportAll(item?: TiaTreeItem): Promise<void> {
                 }
             } catch (err) {
                 logError('  Failed to list UDTs', err);
+                errors++;
             }
 
             // 3. Watch tables → XML
@@ -291,6 +321,7 @@ async function doExportAll(item?: TiaTreeItem): Promise<void> {
                 }
             } catch (err) {
                 logError('  Failed to list watch tables', err);
+                errors++;
             }
         }
     );

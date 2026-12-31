@@ -37,7 +37,7 @@ Desktop.ini
 `;
 
 function generateCopilotInstructions(projectName: string, devices: string[]): string {
-    return `# Copilot Instructions — ${projectName}
+    return `# Copilot Instructions: ${projectName}
 
 ## Project Context
 This is a Siemens TIA Portal automation project managed via T-IA Connect.
@@ -52,13 +52,13 @@ This is a Siemens TIA Portal automation project managed via T-IA Connect.
 - Tag names: use descriptive names with type prefix (b=Bool, i=Int, r=Real, s=String)
 
 ## Available Tools
-The @tia chat participant provides 30+ tools for TIA Portal operations.
-Use \`@tia\` in GitHub Copilot Chat to interact with the PLC project.
+The T-IA Connect extension gives GitHub Copilot 30+ tools (\`tia_*\`) for TIA Portal operations.
+Ask in the agent mode of GitHub Copilot Chat: it calls these tools itself.
 `;
 }
 
 function generateClaudeMd(projectName: string, devices: string[]): string {
-    return `# CLAUDE.md — ${projectName}
+    return `# CLAUDE.md: ${projectName}
 
 ## Project
 Siemens TIA Portal project managed via T-IA Connect extension.
@@ -66,8 +66,8 @@ Siemens TIA Portal project managed via T-IA Connect extension.
 - **Devices**: ${devices.join(', ')}
 
 ## Key Files
-- \`.github/copilot-instructions.md\` — Copilot context and conventions
-- SCL/STL source files in \`.tia-temp/\` — auto-managed by the extension
+- \`.github/copilot-instructions.md\`: Copilot context and conventions
+- SCL/STL source files in \`.tia-temp/\`: auto-managed by the extension
 
 ## Commands
 - Compile: Ctrl+Shift+B

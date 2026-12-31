@@ -22,8 +22,11 @@ export interface DeviceInfo {
     Name: string;
     TypeIdentifier: string;
     Type?: string;
+    /** Usually empty: T-IA Connect gives the order number and the firmware with the main module. */
     ArticleNumber?: string;
     Version?: string;
+    /** CPU or main unit of the station; absent from older versions of T-IA Connect. */
+    MainModule?: { TypeName?: string; Classification?: string; ArticleNumber?: string; Version?: string } | null;
     Blocks?: ProjectBlockInfo[];
     TagTables?: TagTableInfo[];
     Udts?: UdtSummary[];
@@ -83,7 +86,10 @@ export interface JobStatus {
     Progress: number;
     Message: string;
     Result?: unknown;
+    /** Text of the failure, ready to show. */
     Error?: string;
+    /** Stable cause given by T-IA Connect, for example `open_project_modified`; absent when it gave none. */
+    ReasonCode?: string;
     CreatedAt: string;
     CompletedAt?: string;
 }
@@ -189,28 +195,31 @@ export interface VcsRemoteInfo {
 
 // ─── Test Harness types ────────────────────────────────────────────
 
+/** PLC test as the client returns it: like every answer, its keys start with a capital, whatever T-IA Connect sent. */
 export interface TestCase {
-    name: string;
-    description?: string;
-    instanceName?: string;
-    setup?: Record<string, unknown>;
-    steps: TestStep[];
-    teardown?: Record<string, unknown>;
+    Name: string;
+    Description?: string;
+    InstanceName?: string;
+    Setup?: Record<string, unknown>;
+    Steps: TestStep[];
+    Teardown?: Record<string, unknown>;
 }
 
+/** One step of a PLC test: writes the tags, waits, then compares the tags with what is expected. */
 export interface TestStep {
-    description?: string;
-    write?: Record<string, unknown>;
-    waitMs?: number;
-    assert?: Record<string, TestAssertion>;
+    Description?: string;
+    Write?: Record<string, unknown>;
+    WaitMs?: number;
+    Assert?: Record<string, TestAssertion>;
 }
 
+/** What a tag must be at the end of a step: a value (within `Tolerance`), a range, or anything but one value. */
 export interface TestAssertion {
-    expected?: unknown;
-    tolerance?: number;
-    min?: number;
-    max?: number;
-    notEqual?: unknown;
+    Expected?: unknown;
+    Tolerance?: number;
+    Min?: number;
+    Max?: number;
+    NotEqual?: unknown;
 }
 
 export interface TestSuiteResult {
@@ -304,6 +313,18 @@ export interface PipelineTemplateSummary {
     Name: string;
     Description: string;
     Category: string;
+}
+
+/** One value a template asks for; `Required` ones have no default. */
+export interface PipelineTemplateParameter {
+    Description?: string;
+    Required?: boolean;
+    Default?: string;
+}
+
+/** Full template; the keys of `Parameters` are the exact names T-IA Connect expects back. */
+export interface PipelineTemplate extends PipelineTemplateSummary {
+    Parameters?: Record<string, PipelineTemplateParameter>;
 }
 
 // ─── License & PLCSim types ─────────────────────────────────────────
@@ -451,4 +472,8 @@ export interface BlockMetadata {
     language: string;
     exportedAt: string;
     modifiedDate?: string;
+    /** Project the text was read from, see `projectKey`. Absent from files of earlier versions: their project is unknown. */
+    project?: string;
+    /** Fingerprint of the last text known to be in TIA Portal. A file that differs from it, or has none, holds text found nowhere else. */
+    tiaTextHash?: string;
 }

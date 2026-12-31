@@ -55,4 +55,22 @@ describe('runtime localization inventory', () => {
         });
         expect(violations).toEqual([]);
     });
+
+    it('does not put hard-coded human text in lists, input boxes, file dialogs or progress titles', () => {
+        const violations: string[] = [];
+        const shown = new Set(['placeHolder', 'prompt', 'openLabel', 'saveLabel', 'title', 'label']);
+        visitSources((node, source) => {
+            if (!ts.isPropertyAssignment(node) || !shown.has(node.name.getText(source))) { return; }
+            // The title of a tree item command is never displayed; keywords and block types are not sentences.
+            if (ts.isObjectLiteralExpression(node.parent) && node.parent.properties.some(p => p.name?.getText(source) === 'command')) { return; }
+            if (/[\\/]language[\\/]/.test(source.fileName)) { return; }
+            const value = node.initializer;
+            const text = ts.isStringLiteralLike(value) ? value.text
+                : ts.isTemplateExpression(value) ? [value.head.text, ...value.templateSpans.map(span => span.literal.text)].join(' ').replace(/\$\([^)]*\)/g, '') : '';
+            if (/[A-Z][a-z]{2,}/.test(text) && !/^T-IA/.test(text)) {
+                violations.push(`${path.relative(process.cwd(), source.fileName)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} ${text}`);
+            }
+        });
+        expect(violations).toEqual([]);
+    });
 });

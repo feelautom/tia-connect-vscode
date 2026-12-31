@@ -6,7 +6,7 @@ L'extension est un **client REST + SignalR** qui communique avec le serveur T-IA
 
 ```
 VS Code Extension (TypeScript)     T-IA Connect Server (C#)        TIA Portal
-   REST client ──── HTTP ────>   .NET Framework 4.8 / OWIN  ──Openness──>  V17-V21
+   REST client ──── HTTP ────>   .NET Framework 4.8 / OWIN  ──Openness──>  V17-V21.1
               <── SignalR ────  (real-time job status push)
 ```
 
@@ -39,11 +39,10 @@ tia-connect-vscode/
 │   │   ├── tags.ts                 # Tag tables, tags, UDTs: list, details
 │   │   ├── jobs.ts                 # Job monitoring (SignalR push + HTTP polling fallback)
 │   │   └── signalr.ts             # Client SignalR legacy (ASP.NET SignalR, longPolling)
-│   ├── auth/
-│   │   ├── authService.ts          # OAuth : login/register, JWT SecretStorage, polling, session
-│   │   └── uriHandler.ts           # URI callback handler (vscode://...auth-callback)
+│   ├── onboarding/
+│   │   └── setupMonitor.ts         # Parcours en 4 etapes : detecte T-IA Connect, se connecte seul, suit le projet ouvert
 │   ├── install/
-│   │   └── serverDetector.ts       # Detection serveur (exe + running) + auto-fetch API key
+│   │   └── serverDetector.ts       # Detection de T-IA Connect (installe, en marche, adresse)
 │   ├── providers/
 │   │   ├── projectTreeProvider.ts  # TreeDataProvider (explorateur projet TIA)
 │   │   ├── scmProvider.ts          # SCM natif, QuickDiff, licence et auto-export VCS
@@ -60,14 +59,12 @@ tia-connect-vscode/
 │   │   ├── udtWebview.ts          # Webview detail UDT (membres, types)
 │   │   └── watchTableWebview.ts   # Webview watch tables (noms, adresses, formats)
 │   ├── chat/
-│   │   ├── languageModelTools.ts   # 30 Language Model Tools (VS Code LM API)
-│   │   └── tiaParticipant.ts       # @tia chat participant (GitHub Copilot Chat)
+│   │   └── languageModelTools.ts   # 31 Language Model Tools (VS Code LM API)
 │   ├── commands/
 │   │   ├── projectCommands.ts      # connect, disconnect, refresh, switch, browse, launch server
 │   │   ├── blockCommands.ts        # openBlock, compileDevice, compileBlock, exportBlock, crossRefs
 │   │   ├── pipelineCommands.ts     # list, run, history, createFromTemplate
 │   │   ├── exportImportCommands.ts # Export/import tags (CSV/XLSX/XML), UDTs, watch tables, Export All
-│   │   ├── hmiCommands.ts          # Export/import ecrans HMI, tags HMI, connexions HMI
 │   │   ├── hwConfigCommands.ts     # Export/import configuration materielle
 │   │   ├── orphanCleanup.ts        # Detection elements orphelins (TIA vs VCS)
 │   │   └── workspaceCommands.ts    # Scaffolding workspace (.gitignore, copilot-instructions, CLAUDE.md)
@@ -75,12 +72,14 @@ tia-connect-vscode/
 │   │   ├── statusBar.ts            # Barre de statut (Connected/Disconnected/Error)
 │   │   ├── outputChannel.ts        # Canal de logs "T-IA Connect"
 │   │   ├── diagnostics.ts          # DiagnosticCollection (erreurs compilation dans l'editeur)
-│   │   └── projectDashboard.ts     # Webview dashboard projet (stats, devices, tags)
+│   │   ├── projectDashboard.ts     # Page Overview : une carte par appareil, sans script, boutons = commandes autorisees une a une
+│   │   └── brand.ts                # Logos T-IA Connect et FeelAutom en SVG
 │   ├── utils/
 │   │   ├── config.ts               # Lecture/ecriture settings VS Code
 │   │   ├── jobPoller.ts            # Polling async avec callback progression
-│   │   ├── mcpConfig.ts            # Auto-config MCP pour GitHub Copilot Chat
+│   │   ├── mcpConfig.ts            # Ecrit le serveur MCP dans .vscode/mcp.json
 │   │   ├── constants.ts            # IDs, noms, langages editables
+│   │   ├── exportFile.ts           # Fichier propose par un export : dossier ouvert, sinon dossier de l'utilisateur
 │   │   ├── smartComparison.ts      # Comparaison XML normalisee (IDs, timestamps, whitespace)
 │   │   ├── dependencySort.ts       # Tri topologique pour import ordonne (UDT→FB→FC→OB→DB)
 │   │   └── diagnosticMapper.ts     # Resolution erreurs compilation → lignes source
@@ -100,7 +99,7 @@ Singleton `TiaClient` utilisant l'API `fetch` native.
 - **Double enveloppe** : le serveur retourne `{ status, response: { success, data } }`. Le client extrait `response.data` automatiquement.
 - **Normalisation PascalCase** : le serveur retourne du camelCase, le client convertit recursivement en PascalCase pour correspondre aux interfaces TypeScript.
 - `AbortController` pour annuler les requetes en cours (deconnexion)
-- Methode `ping()` pour verifier la connexion (endpoint `/api/health`, sans auth)
+- Methode `ping()` pour verifier la connexion (endpoint public `/api/health/ping`, sans cle)
 
 ### 2. Project Tree (`providers/projectTreeProvider.ts`)
 
@@ -145,6 +144,8 @@ Gere le cycle de vie de l'edition des blocs SCL/STL.
 - Verrou `reimportInProgress` pour eviter les reimports concurrents sur le meme fichier.
 - Blocs LAD/FBD/GRAPH : ouverts en lecture seule (export XML).
 - **Prechargement** : apres le chargement d'un projet, tous les blocs SCL/STL sont telecharges en arriere-plan. A l'ouverture, le bloc est servi depuis le cache si disponible (TTL 10 min).
+- **Un dossier par projet** : `.tia-temp/<projet>.<empreinte du chemin>/<automate>/`. Les metadonnees gardent le projet d'origine. Un bloc n'est envoye que si ce projet est celui ouvert dans T-IA Connect, relu juste avant l'import ; sinon l'extension refuse et l'explique.
+- **Texte absent de TIA jamais perdu** : les metadonnees gardent l'empreinte du dernier texte lu dans TIA ou accepte par TIA. Un fichier qui en differe n'est ni supprime a la fermeture, ni reecrit par une lecture (celui d'un onglet non enregistre non plus) ; un Ctrl+S pendant un import est envoye juste apres ; a la reouverture, l'extension le montre et propose la version de TIA Portal.
 - **Cache** : `blockFileManager.hasCachedBlock()` verifie l'existence du fichier + age via metadata `exportedAt`.
 
 ### 4. Source Control (`providers/scmProvider.ts` + `vcsContentProvider.ts`)
@@ -158,14 +159,15 @@ Integration dans la vue **Source Control native de VS Code** via `vscode.scm.cre
 4. Commit via l'input SCM natif → export + git commit
 
 **Composants :**
-- `scmProvider.ts` — proprietaire unique du cycle VCS : ressources SCM, verification exacte de la licence `hasVcs`, commandes, auto-refresh (30 s), auto-export (1 min) et arret complet a la deconnexion
+- `scmProvider.ts` — proprietaire unique du cycle VCS : ressources SCM, verification exacte de la licence `hasVcs`, commandes, relecture de l'etat (30 s), export en arriere-plan apres un enregistrement et arret complet a la deconnexion
+- `vcsTreeProvider.ts` : liste « Source Control » du panneau T-IA Connect. Elle dessine l'etat de `scmProvider.ts` (`state`, `onDidChangeState`) : aucun appel, aucun minuteur et aucun export a elle
 - `vcsContentProvider.ts` — TextDocumentContentProvider pour le scheme `tia-vcs`. Recupere le contenu d'un fichier a un commit donne (HEAD, HEAD~1, WORKING) via `GET /api/source-control/file-content`
 - `originalContentProvider.ts` — QuickDiff gutter decorations pour les blocs en cours d'edition
 
 **Fonctionnalites :**
 - Diff side-by-side read-only au clic (Modified = diff, Added = contenu, Removed = ancien)
 - Export Preview sans commit (detecte les vrais changements)
-- Auto-export silencieux toutes les minutes
+- Export silencieux en arriere-plan, 5 secondes apres l'ecriture d'un bloc dans TIA Portal (aucun export periodique)
 - Commit (export projet + git commit, via job asynchrone)
 - Push / Pull vers remote
 - Branches : switch, create, delete, merge
@@ -176,7 +178,7 @@ Integration dans la vue **Source Control native de VS Code** via `vscode.scm.cre
 
 ### 5. PLC Tests (`providers/testProvider.ts`)
 
-`TestController` integre dans le Test Explorer natif de VS Code. L'extension ne contribue plus de TreeView PLC parallele.
+`TestController` integre dans le Test Explorer natif de VS Code. La liste « PLC Tests » du panneau T-IA Connect (`testTreeProvider.ts`) affiche les memes `TestItem` et lance par le meme `runHandler` : un test lance d'un cote montre son resultat des deux. `views/testResultPage.ts` affiche le detail d'un resultat.
 
 **Pre-requis verifies automatiquement :**
 - Workspace approuve ; les tests restent bloques en Restricted Mode
@@ -229,7 +231,7 @@ Le `diagnosticMapper` resout les messages d'erreur TIA Portal vers des positions
 
 La commande `tiaConnect.diagnostic` ouvre un document Markdown temporaire et propose une copie explicite dans le presse-papiers.
 
-- Etats couverts : versions extension/VS Code/Desktop, OAuth, cle API configuree, installation Desktop, REST, SignalR, MCP et licence.
+- Etats couverts : versions extension/VS Code/Desktop, cle API configuree, installation Desktop, REST, SignalR, MCP et licence.
 - La latence REST est bornee et les erreurs sont converties en codes normalises.
 - Les chemins, projets, emails, identifiants de compte, tokens, cles, reponses brutes et messages utilisateur sont exclus par construction.
 - Les URLs loopback sont reduites a `scheme://host:port`; les hotes distants deviennent `<remote-host>` et les credentials rendent la configuration invalide.
@@ -266,36 +268,23 @@ Detection des elements orphelins : blocs supprimes dans TIA Portal mais encore p
 
 ### 8. GitHub Copilot Integration (`chat/`)
 
-Deux mecanismes independants pour l'IA dans VS Code :
+Trois mecanismes independants pour l'IA dans VS Code :
 
 **a) Language Model Tools (`chat/languageModelTools.ts`)**
 
-30 outils enregistres via `vscode.lm.registerTool()` (VS Code 1.96+). Chaque outil est une classe implementant `vscode.LanguageModelTool<InputType>` qui appelle l'API REST T-IA Connect.
+31 outils enregistres via `vscode.lm.registerTool()` (VS Code 1.96+). Chaque outil est une classe implementant `vscode.LanguageModelTool<InputType>` qui appelle l'API REST T-IA Connect.
 
 - **Verification licence AI** : check cache (TTL 5 min) avant chaque appel d'outil. Si la licence AI n'est pas activee, retourne une erreur sans consommer de tokens.
 - **safeCall()** : wrapper qui catch les erreurs et retourne un `LanguageModelToolResult` JSON structure (`{ success, data }` ou `{ success: false, error }`).
-- Les outils sont declares dans `package.json` > `contributes.languageModelTools` avec `inputSchema` (JSON Schema) pour que le modele sache quels parametres fournir.
+- Les outils sont declares dans `package.json` > `contributes.languageModelTools` avec `inputSchema` (JSON Schema) pour que le modele sache quels parametres fournir. `toolReferenceName` est obligatoire et egal a `name` : sans lui, l'agent Copilot de VS Code propose l'outil puis refuse chaque appel.
 
-**b) Chat Participant (`chat/tiaParticipant.ts`)**
+**b) MCP Auto-configuration (`utils/mcpConfig.ts`)**
 
-Participant `@tia` dans GitHub Copilot Chat via `vscode.chat.createChatParticipant('tia.connect', handler)`.
+A la connexion d'un projet, l'extension genere automatiquement `.vscode/mcp.json` avec l'entree T-IA Connect (SSE endpoint + API key). Ce fichier sert aux assistants IA qui le lisent. L'agent GitHub Copilot de VS Code 1.151.1 n'en a recu aucun outil.
 
-- **Pre-checks** : verifie (1) projet connecte, (2) licence AI, (3) outils disponibles avant d'envoyer quoi que ce soit au modele.
-- **Contexte projet** : injecte automatiquement le nom du projet et la liste des devices dans le prompt systeme.
-- **Boucle agentique** : le handler gere les `LanguageModelToolCallPart` en boucle (max 10 tours) :
-  1. Envoie la requete au modele avec les outils
-  2. Streame le texte vers l'utilisateur
-  3. Si le modele demande un outil → execute via `vscode.lm.invokeTool()`
-  4. Renvoie les resultats au modele → retour a l'etape 1
-  5. Quand le modele ne demande plus d'outil → fin
+**c) Copilot Sidebar (`providers/copilotViewProvider.ts`)**
 
-**c) MCP Auto-configuration (`utils/mcpConfig.ts`)**
-
-A la connexion d'un projet, l'extension genere automatiquement `.vscode/mcp.json` avec l'entree T-IA Connect (SSE endpoint + API key). Cela permet a GitHub Copilot Chat d'utiliser aussi les 100+ outils MCP du serveur.
-
-**d) Copilot Sidebar (`providers/copilotViewProvider.ts`)**
-
-Webview dans la sidebar secondaire connectee a l'API assistant du serveur (multi-provider : OpenAI, Anthropic, Google, Mistral, Ollama). Independant de GitHub Copilot — utilise le LLM configure cote serveur.
+Webview declaree dans la barre laterale secondaire, a droite (`viewsContainers.secondarySidebar`, accepte a partir de VS Code 1.106 ; avant, VS Code range la vue dans l'Explorateur). Elle s'ouvre une seule fois d'elle-meme. Connectee a l'API assistant du serveur (multi-provider : OpenAI, Anthropic, Google, Mistral, Ollama). Independant de GitHub Copilot — utilise le LLM configure cote serveur.
 
 ### 9. Export/Import (`commands/exportImportCommands.ts`)
 
@@ -304,13 +293,6 @@ Commandes pour exporter et importer les donnees du projet :
 - **UDTs** : export/import XML
 - **Watch tables** : export/import
 - **Export All** : exporte tags + UDTs + watch tables d'un device en une seule commande
-
-### 10. HMI (`commands/hmiCommands.ts` + `api/hmi.ts`)
-
-Gestion des ecrans IHM (HMI) :
-- Export/import individuel d'ecrans HMI
-- Export bulk (ecrans + tags HMI + connexions HMI) vers un dossier
-- Import de fichiers HMI (ecrans, tags, connexions)
 
 ### 11. Hardware Config (`commands/hwConfigCommands.ts` + `api/hardware.ts`)
 
@@ -361,28 +343,18 @@ interface ApiResponse<T> {
 
 ### Authentification
 
-Deux niveaux d'authentification independants :
+L'extension ne se connecte qu'au logiciel T-IA Connect. Elle n'a ni compte, ni session, ni appel au site : c'est T-IA Connect qui accepte ou refuse la cle et la licence, et sa raison est affichee telle quelle.
 
-1. **Token OAuth (cloud)** — `auth/authService.ts`
-   - Login via navigateur externe (`t-ia-connect.com/auth/vscode`)
-   - Token JWT stocke dans `vscode.SecretStorage` (keyring OS)
-   - Polling silencieux (`/api/auth/vscode-poll`) en fallback si URI callback bloque
-   - Validation en arriere-plan au demarrage (fast startup : confiance immediate, validation async)
-   - Gere les context keys `tiaConnect.authenticated` pour les welcome views
-
-2. **Cle API (serveur local)** — header `X-API-Key` sur chaque requete
-   - Auto-recuperee depuis `GET /api/auth/local-key` (cle DPAPI du serveur local)
-   - L'endpoint `/api/health` est accessible sans cle (ping)
-   - Fallback : prompt interactif si la cle n'est pas detectee automatiquement
-   - **Important** : le token OAuth cloud ne remplace jamais la cle API locale
+- **Cle API** : en-tete `X-API-Key` sur chaque requete, uniquement vers `tiaConnect.serverUrl`. Une redirection est refusee.
+- **Saisie** : champ masque (« Saisir la cle API »). La cle n'est enregistree dans `vscode.SecretStorage` qu'une fois reconnue par T-IA Connect. Abandonner la saisie ne change rien a une connexion qui marche.
+- **Ancien reglage `tiaConnect.apiKey`** : repris une fois puis efface ; s'il ne peut pas l'etre, sa valeur est ignoree aux demarrages suivants.
+- **Ancien jeton du site** (versions 1.0.3 et precedentes) : efface au demarrage.
+- **Presence** : `GET /api/health/ping`, sans cle.
 
 ### Telemetrie privee et correlation
 
-- `api/clientIdentity.ts` centralise l'identite `vscode/<version-extension>` utilisee par REST, SignalR, detection Desktop, authentification cloud et configuration MCP.
-- `telemetry/telemetry.ts` envoie en best-effort vers `POST /api/telemetry/client-events`. Le recepteur Desktop est suivi par `TKT-999815`.
-- Seuls les noms d'evenements et champs allowlistes sont serialises : versions, succes, duree bornee, mode, categorie et code d'erreur normalise.
-- Les contenus PLC/SCL/STL, chemins, messages, tokens, cles API et reponses brutes ne sont jamais ajoutes au corps de telemetrie.
-- Une panne reseau est ignoree. Un statut `404`, `405` ou `501` desactive les envois pour la session afin de rester compatible avec les anciennes versions Desktop.
+- `api/clientIdentity.ts` centralise l'identite `vscode/<version-extension>` utilisee par REST, SignalR, la detection et la configuration MCP.
+- `telemetry/telemetry.ts` n'envoie rien : les appels existent dans le code, sans destinataire. Un envoi futur fera l'objet d'une decision separee.
 
 ### Jobs asynchrones
 
@@ -416,24 +388,18 @@ Les operations longues (commit VCS, execution pipeline, tests) retournent un `Jo
 
 - **VS Code** 1.85+
 - **Cursor**, **Windsurf** (meme API d'extension)
-- **T-IA Connect** v2.1.617+ (serveur)
-- **TIA Portal** V17-V21 (via le serveur)
-
-## Chaine de release coordonnee
-
-`release/release-plan.json` est le contrat machine-readable entre l'extension, le Desktop et le Website/WebSetup v2. `scripts/release/validate-release.mjs` bloque toute candidate incoherente : version deja publiee, versions package/lock/changelog/tag divergentes, commit Desktop ou Website absent, contrat public `desktop-websetup-v2` non valide, condition bloquante restante, worktree sale ou asset Marketplace non conforme aux empreintes SHA-256 approuvees.
-
-Le workflow GitHub manuel produit uniquement un artefact prive inspecte. Seul un tag exact peut creer une GitHub Release, et aucun chemin n'effectue automatiquement une publication Marketplace. Le mode operatoire complet est documente dans [RELEASE.md](RELEASE.md).
+- **T-IA Connect** premiere version publique 3.0.x ou plus recente
+- **TIA Portal** V17-V21.1 (via le serveur)
 
 ## Workspace Trust
 
-L'extension declare un support `limited` des workspaces non approuves. En Restricted Mode, l'authentification, les reglages, le diagnostic expurge et les fonctions de langage restent disponibles. Les commandes industrielles, le lancement Desktop, les imports/exports, les ecritures de fichiers, VCS, les tests et la configuration MCP sont desactives dans l'interface et bloques a l'execution. Les requetes REST mutantes disposent d'un second garde runtime. La confiance accordee relance automatiquement la detection Desktop et l'auto-connexion.
+L'extension declare un support `limited` des workspaces non approuves. En Restricted Mode, l'authentification, les reglages, le diagnostic expurge et les fonctions de langage des editeurs restent disponibles. Le client REST n'envoie rien, meme en lecture : les outils IA repondent qu'il faut approuver le dossier, et le diagnostic ne lit pas la licence. Les commandes industrielles, le lancement Desktop, les imports/exports, les ecritures de fichiers, VCS, les tests et la configuration MCP sont desactives dans l'interface et bloques a l'execution. La confiance accordee relance automatiquement la detection Desktop et l'auto-connexion.
 
 La CI execute des tests Extension Host distincts en mode trusted et untrusted sur VS Code 1.85.2 et Stable. Le profil untrusted est isole et conserve Workspace Trust actif ; il ne doit jamais utiliser `--disable-workspace-trust`.
 
 ## Notifications et localisation
 
-- Les textes runtime utilisent les chaînes sources anglaises de `vscode.l10n` et le bundle `l10n/bundle.l10n.fr.json`.
+- Les textes runtime utilisent les chaînes sources anglaises de `vscode.l10n` et un fichier `l10n/bundle.l10n.<langue>.json` par langue (de, es, fr, it, pl, pt-br, ru, zh-cn). VS Code cherche le nom exact, sans repli de `pt-br` vers `pt` ni de `zh-cn` vers `zh`. `test/i18n/languages.test.ts` échoue si un texte, un paramètre ou une étape du guide manque dans une langue.
 - Un test d'inventaire TypeScript vérifie que chaque clé littérale possède une traduction française et qu'aucun texte humain n'est transmis directement aux notifications VS Code.
 - Les erreurs et avertissements strictement identiques sont dédupliqués pendant 10 secondes. Le message reste exact et aucune donnée utilisateur supplémentaire n'est journalisée.
 - Les succès de fond fréquents, notamment la réimportation automatique et les tests PLC réussis, utilisent la barre d'état pendant 5 secondes. Les confirmations d'actions explicites et les erreurs bloquantes restent des notifications.

@@ -3,15 +3,28 @@ import { getUdtDetails } from '../api/tags';
 import { UdtDetail } from '../api/types';
 import { log, logError } from '../views/outputChannel';
 import { createWebviewWithHeartbeat } from '../utils/webviewHelper';
+import { openOnce, tabKey } from '../utils/singleOpening';
 
 const openPanels = new Map<string, vscode.WebviewPanel>();
 
-export async function openUdtWebview(
+/** Opens the UDT in a tab, or brings its open tab to the front. A double-click opens a single tab. */
+export function openUdtWebview(
     deviceName: string,
     udtName: string,
 ): Promise<void> {
-    const panelKey = `udt:${deviceName}:${udtName}`;
+    const panelKey = tabKey('udt', deviceName, udtName);
+    return openOnce(panelKey, () => showUdtPanel(panelKey, deviceName, udtName));
+}
 
+/**
+ * Reveals the open tab, or loads the data and creates the tab. Data that cannot be read gives a tab with the reason; a
+ * tab VS Code cannot display is reported by the helper and not kept.
+ */
+async function showUdtPanel(
+    panelKey: string,
+    deviceName: string,
+    udtName: string,
+): Promise<void> {
     const existing = openPanels.get(panelKey);
     if (existing) {
         existing.reveal(vscode.ViewColumn.One);

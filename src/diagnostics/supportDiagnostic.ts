@@ -7,6 +7,7 @@ import { getSignalRClient } from '../api/signalr';
 import { isServerInstalled } from '../install/serverDetector';
 import { getApiKey, getAutoConfigureMcp, getServerUrl } from '../utils/config';
 import { normalizeTelemetryError } from '../telemetry/telemetry';
+import { isWorkspaceTrusted } from '../security/workspaceTrust';
 
 export type DiagnosticState = 'yes' | 'no' | 'unknown';
 export type RestState = 'healthy' | 'unavailable' | 'invalid_configuration';
@@ -23,7 +24,6 @@ export interface SupportDiagnosticSnapshot {
     generatedAt: string;
     extensionVersion: string;
     vscodeVersion: string;
-    oauthAuthenticated: DiagnosticState;
     apiKeyConfigured: DiagnosticState;
     desktopInstalled: DiagnosticState;
     safeEndpoint: string;
@@ -39,10 +39,6 @@ export interface SupportDiagnosticSnapshot {
     licenseErrorCode: string;
 }
 
-export interface DiagnosticRuntimeState {
-    isAuthenticated: () => Promise<boolean>;
-}
-
 interface HealthProbe {
     state: RestState;
     latencyMs: number;
@@ -50,27 +46,18 @@ interface HealthProbe {
     desktopVersion: string;
 }
 
-export async function collectSupportDiagnostic(
-    runtime: DiagnosticRuntimeState,
-): Promise<SupportDiagnosticSnapshot> {
+/** Collects the support report. It never contains the key, a path, a project name or an account. Never throws. */
+export async function collectSupportDiagnostic(): Promise<SupportDiagnosticSnapshot> {
     const serverUrl = getServerUrl();
     const safeEndpoint = sanitizeServerUrl(serverUrl);
     const health = safeEndpoint === 'invalid'
         ? { state: 'invalid_configuration', latencyMs: 0, errorCode: 'invalid_configuration', desktopVersion: 'unknown' } as HealthProbe
         : await probeDesktopHealth(serverUrl);
 
-    let authenticationState: DiagnosticState = 'unknown';
-    try {
-        authenticationState = await runtime.isAuthenticated() ? 'yes' : 'no';
-    } catch {
-        // Authentication diagnostics remain unknown rather than exposing an error.
-    }
-
     const snapshot: SupportDiagnosticSnapshot = {
         generatedAt: new Date().toISOString(),
         extensionVersion: normalizeVersion(getExtensionVersion()),
         vscodeVersion: normalizeVersion(vscode.version),
-        oauthAuthenticated: authenticationState,
         apiKeyConfigured: getApiKey() ? 'yes' : 'no',
         desktopInstalled: isServerInstalled().installed ? 'yes' : 'no',
         safeEndpoint,
@@ -86,7 +73,8 @@ export async function collectSupportDiagnostic(
         licenseErrorCode: 'none',
     };
 
-    if (health.state === 'healthy' && getApiKey()) {
+    // The licence needs the key, which is never sent from an untrusted workspace; the rest of the report stays available.
+    if (health.state === 'healthy' && getApiKey() && isWorkspaceTrusted()) {
         try {
             const license = await getLicenseFeatures();
             snapshot.license = license?.IsValid ? 'valid' : 'invalid';
@@ -114,7 +102,6 @@ export function formatSupportDiagnostic(snapshot: SupportDiagnosticSnapshot): st
         '',
         `- Extension version: ${snapshot.extensionVersion}`,
         `- VS Code version: ${snapshot.vscodeVersion}`,
-        `- OAuth authenticated: ${snapshot.oauthAuthenticated}`,
         `- Local API key configured: ${snapshot.apiKeyConfigured}`,
         '',
         '## Desktop connection',
@@ -188,13 +175,15 @@ export function inspectMcpState(serverUrl: string): McpState {
     }
 }
 
+/** Measures the public ping address, which answers without a key or a project; no key is sent. */
 async function probeDesktopHealth(serverUrl: string): Promise<HealthProbe> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3000);
     const startedAt = Date.now();
     try {
-        const response = await fetch(`${serverUrl.replace(/\/+$/, '')}/api/health`, {
+        const response = await fetch(`${serverUrl.replace(/\/+$/, '')}/api/health/ping`, {
             headers: getClientIdentityHeaders(),
+            redirect: 'error',
             signal: controller.signal,
         });
         const latencyMs = Date.now() - startedAt;

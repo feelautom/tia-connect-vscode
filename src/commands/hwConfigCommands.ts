@@ -8,6 +8,7 @@ import { TiaTreeItem } from '../providers/projectTreeProvider';
 import { registerWorkspaceCommand } from '../security/workspaceTrust';
 import { exportHardwareConfig, importHardwareConfig } from '../api/hardware';
 import { log, logError } from '../views/outputChannel';
+import { exportFileUri } from '../utils/exportFile';
 
 export function registerHwConfigCommands(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
@@ -18,13 +19,14 @@ export function registerHwConfigCommands(context: vscode.ExtensionContext): void
     );
 }
 
+/** Exports the hardware of the selected device to an .aml file. */
 async function doExportHwConfig(item: TiaTreeItem): Promise<void> {
     const deviceName = item.deviceName;
     if (!deviceName) return;
 
     const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(`${deviceName}_hardware.xml`),
-        filters: { 'XML files': ['xml'] },
+        defaultUri: exportFileUri(`${deviceName}_hardware.aml`),
+        filters: { 'AutomationML': ['aml'] },
     });
     if (!uri) return;
 
@@ -41,15 +43,27 @@ async function doExportHwConfig(item: TiaTreeItem): Promise<void> {
     }
 }
 
+/**
+ * Imports an .aml file after an explicit agreement: TIA Portal applies it to the whole project. On 30/12/2026, TIA Portal
+ * V21 kept the existing PLC_1 and put the one of the file in its ParkingLot folder, under the name PLC_1_CAX.
+ */
 async function doImportHwConfig(item: TiaTreeItem): Promise<void> {
     const deviceName = item.deviceName;
     if (!deviceName) return;
 
     const uris = await vscode.window.showOpenDialog({
-        filters: { 'XML files': ['xml'] },
+        filters: { 'AutomationML': ['aml'] },
         openLabel: l10n.t('Import'),
     });
     if (!uris || uris.length === 0) return;
+
+    const go = l10n.t('Import');
+    const answer = await vscode.window.showWarningMessage(
+        l10n.t('The devices of this file are added to the whole project, not only to "{0}". A device that already exists is kept, and the imported one goes to the ParkingLot folder of TIA Portal. Import it?', deviceName),
+        { modal: true },
+        go,
+    );
+    if (answer !== go) return;
 
     try {
         await vscode.window.withProgress(

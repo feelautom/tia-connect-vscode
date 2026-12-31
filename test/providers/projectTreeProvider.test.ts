@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { stubServer } from '../connection/helpers';
 import { ProjectTreeProvider, TiaTreeItem } from '../../src/providers/projectTreeProvider';
 import { TreeItemCollapsibleState } from 'vscode';
 
@@ -95,5 +96,38 @@ describe('ProjectTreeProvider.getTreeItem', () => {
         expect(item.contextValue).toBe('udt');
         expect(item.description).toBe('UDT 1');
         expect(item.command!.command).toBe('tiaConnect.openUdt');
+    });
+});
+
+describe('empty section of a device', () => {
+    afterEach(() => { vi.unstubAllGlobals(); });
+    const section: TiaTreeItem = { type: 'section', label: 'UDTs', deviceName: 'PLC_1', sectionKind: 'udts' };
+
+    it('says in one line, without any action, that there is nothing', async () => {
+        stubServer({ '/api/devices/PLC_1/udts': { body: { success: true, data: [] } } });
+        const provider = new ProjectTreeProvider();
+        const items = await provider.getChildren(section);
+        expect(items.map(i => i.label)).toEqual(['Nothing here yet']);
+        const line = provider.getTreeItem(items[0]);
+        expect(line.collapsibleState).toBe(TreeItemCollapsibleState.None);
+        expect(line.command ?? line.contextValue).toBeUndefined();
+    });
+
+    it('does not call empty a list that could not be read', async () => {
+        stubServer({ '/api/devices/PLC_1/udts': { status: 500, body: { success: false, message: 'x' } } });
+        expect(await new ProjectTreeProvider().getChildren(section)).toEqual([]);
+    });
+});
+
+describe('ProjectTreeProvider busy state', () => {
+    it('redraws the explorer when the work ends, so "Please wait" never stays', () => {
+        const provider = new ProjectTreeProvider();
+        const redraws: unknown[] = [];
+        provider.onDidChangeTreeData(() => redraws.push(null));
+        provider.setBusy('Opening...');
+        provider.clearBusy();
+        expect(redraws).toHaveLength(2);
+        provider.clearBusy(); // Nothing to end: no useless reload of the project.
+        expect(redraws).toHaveLength(2);
     });
 });

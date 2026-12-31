@@ -11,9 +11,10 @@ export function createDiagnostics(): vscode.DiagnosticCollection {
 
 /**
  * Update diagnostics for a file based on compilation messages.
- * Tries to map errors to precise line numbers when possible.
+ * Tries to map errors to precise line numbers when possible, and underlines the text of the whole line.
+ * @param blockName block all the messages are about; without it, the path of each message names its block.
  */
-export function updateDiagnostics(fileUri: vscode.Uri, messages: CompilationMessage[], sourceCode?: string): void {
+export function updateDiagnostics(fileUri: vscode.Uri, messages: CompilationMessage[], sourceCode?: string, blockName?: string): void {
     if (!diagnosticCollection) { return; }
 
     // If no source code provided, try to read from the open editor
@@ -24,7 +25,8 @@ export function updateDiagnostics(fileUri: vscode.Uri, messages: CompilationMess
         }
     }
 
-    const mapped = mapDiagnostics(messages, sourceCode);
+    const mapped = mapDiagnostics(messages, sourceCode, blockName);
+    const lines = sourceCode?.split(/\r?\n/) ?? [];
 
     const diagnostics: vscode.Diagnostic[] = mapped.map(m => {
         const severity = m.severity === 'Error'
@@ -33,7 +35,10 @@ export function updateDiagnostics(fileUri: vscode.Uri, messages: CompilationMess
                 ? vscode.DiagnosticSeverity.Warning
                 : vscode.DiagnosticSeverity.Information;
 
-        const range = new vscode.Range(m.line, m.column, m.line, m.column);
+        // An empty range is hardly visible in the editor.
+        const text = lines[m.line] ?? '';
+        const start = m.column || text.length - text.trimStart().length;
+        const range = new vscode.Range(m.line, start, m.line, Math.max(start, text.trimEnd().length));
 
         const diag = new vscode.Diagnostic(range, m.message, severity);
         diag.source = 'T-IA Connect';

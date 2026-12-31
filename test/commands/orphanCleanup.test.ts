@@ -1,5 +1,12 @@
-import { describe, it, expect } from 'vitest';
-import { findOrphans, findStaleVcsEntries, OrphanItem } from '../../src/commands/orphanCleanup';
+import * as vscode from 'vscode';
+import { describe, it, expect, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ status: vi.fn(), detect: vi.fn(), poll: vi.fn() }));
+vi.mock('../../src/api/sourceControl', () => ({ vcsGetStatus: mocks.status, vcsExportPreview: mocks.detect }));
+vi.mock('../../src/api/project', () => ({ getProjectOverview: async () => ({ Devices: [{ Name: 'PLC_1' }] }) }));
+vi.mock('../../src/api/jobs', () => ({ pollJob: mocks.poll }));
+
+import { findOrphans, findStaleVcsEntries, OrphanItem, registerOrphanCleanupCommands } from '../../src/commands/orphanCleanup';
 import { VcsFileChange } from '../../src/api/types';
 
 describe('findOrphans', () => {
@@ -88,5 +95,37 @@ describe('findStaleVcsEntries', () => {
 
         const stale = findStaleVcsEntries(changes);
         expect(stale[0].name).toBe('blocks/test.xml');
+    });
+});
+
+describe('detect orphaned elements', () => {
+    /** Runs the command as the project tree does. */
+    async function detect(): Promise<void> {
+        let run!: () => Promise<void>;
+        vi.spyOn(vscode.commands, 'registerCommand').mockImplementation(((_id: string, handler: never) => { run = handler; return { dispose: () => {} }; }) as never);
+        registerOrphanCleanupCommands({ subscriptions: [] } as never);
+        await run();
+    }
+    const removed = { FilePath: 'blocks/FC_Clamp.scl', Status: 'Deleted', Domain: 'Blocks', DeviceName: 'PLC_1', ItemName: 'FC_Clamp' };
+
+    it('reads TIA Portal again before it answers, so a block deleted a moment ago is listed', async () => {
+        let read = false;
+        mocks.detect.mockResolvedValue('job-1');
+        mocks.poll.mockImplementation(async () => { read = true; return { Status: 'Completed' }; });
+        mocks.status.mockImplementation(async () => ({ IsInitialized: true, Changes: read ? [removed] : [] }));
+        const pick = vi.spyOn(vscode.window, 'showQuickPick').mockResolvedValue(undefined as never);
+        await detect();
+        expect(mocks.poll.mock.calls[0][0]).toBe('job-1');
+        expect((pick.mock.calls[0][0] as any[]).map(item => item.orphan.name)).toEqual(['FC_Clamp']);
+    });
+
+    it('shows why the detection failed, never "none"', async () => {
+        mocks.status.mockResolvedValue({ IsInitialized: true, Changes: [] });
+        mocks.poll.mockResolvedValue({ Status: 'Failed', Error: 'TIA Portal is busy' });
+        const none = vi.spyOn(vscode.window, 'showInformationMessage');
+        const error = vi.spyOn(vscode.window, 'showErrorMessage');
+        await detect();
+        expect(none).not.toHaveBeenCalled();
+        expect(String(error.mock.calls[0][0])).toContain('TIA Portal is busy');
     });
 });

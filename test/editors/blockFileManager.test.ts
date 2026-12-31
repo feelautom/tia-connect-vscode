@@ -19,8 +19,13 @@ describe('BlockFileManager', () => {
         manager.cleanup();
     });
 
-    it('creates temp directory on construction', () => {
-        expect(fs.existsSync(tempDir)).toBe(true);
+    it('writes nothing to disk before a block is opened', () => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        manager = new BlockFileManager();
+        expect(fs.existsSync(tempDir)).toBe(false);
+
+        manager.writeBlock('PLC_1', 'FB_First', 'SCL', 'FUNCTION_BLOCK "FB_First"');
+        expect(fs.existsSync(manager.getBlockFilePath('PLC_1', 'FB_First', 'SCL'))).toBe(true);
     });
 
     it('getBlockFilePath returns correct SCL path', () => {
@@ -40,7 +45,9 @@ describe('BlockFileManager', () => {
 
     it('getBlockFilePath sanitizes special characters', () => {
         const p = manager.getBlockFilePath('PLC 1', 'FB/Motor', 'SCL');
-        expect(p).toBe(path.join(tempDir, 'PLC_1_FB_Motor.scl'));
+        expect(path.basename(p)).toMatch(/^PLC_1-[0-9a-f]{8}_FB_Motor-[0-9a-f]{8}\.scl$/);
+        // Two names that differ only by a replaced character must not share a file.
+        expect(manager.getBlockFilePath('PLC 1', 'FB Motor', 'SCL')).not.toBe(p);
     });
 
     it('getMetaFilePath appends .tia-meta.json', () => {
@@ -107,7 +114,27 @@ describe('BlockFileManager', () => {
 
         manager.cleanup();
 
-        const filesAfter = fs.readdirSync(tempDir);
+        // Other test files use subfolders of the same temporary folder at the same time.
+        const filesAfter = fs.readdirSync(tempDir, { withFileTypes: true }).filter(entry => entry.isFile());
         expect(filesAfter).toHaveLength(0);
+    });
+
+    it('gives each project and device its own file, whatever the case of the path', () => {
+        const file = (device: string, block: string, project: string) => manager.getBlockFilePath(device, block, 'SCL', project);
+        const cell = file('PLC_1', 'FB_A', 'C:\\a\\P.ap21');
+        expect(file('PLC_1', 'FB_A', 'C:\\b\\P.ap21')).not.toBe(cell);
+        expect(file('PLC_1', 'FB_A', 'c:/A/p.ap21').toLowerCase()).toBe(cell.toLowerCase());
+        expect(file('PLC', '1_FB_A', 'C:\\a\\P.ap21')).not.toBe(cell);
+        expect(manager.isManagedFile(cell)).toBe(true);
+    });
+
+    it('removes the folders of the projects and no other folder', () => {
+        const file = manager.writeBlock('PLC_1', 'FB_A', 'SCL', 'code', undefined, 'C:\\a\\P.ap21');
+        const other = path.join(tempDir, 'keep-me');
+        fs.mkdirSync(other, { recursive: true });
+        manager.cleanup();
+        expect(fs.existsSync(file)).toBe(false);
+        expect(fs.existsSync(other)).toBe(true);
+        fs.rmdirSync(other);
     });
 });

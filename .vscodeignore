@@ -1,7 +1,7 @@
-.git/**
-.codex/**
+.*/**
 .gitignore
-.github/**
+AGENTS.md
+CLAUDE.md
 src/**
 test/**
 node_modules/**
@@ -12,9 +12,7 @@ deploy.sh
 tsconfig.json
 **/*.map
 *.vsix
-.tia-temp/**
-docs/screenshots/**
-docs/screenshots.html
+docs/**
 internal/**
 scripts/**
 release/**

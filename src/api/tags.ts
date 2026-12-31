@@ -42,14 +42,21 @@ export async function exportTagTableXml(deviceName: string, tableName: string, f
     fs.writeFileSync(filePath, typeof res.Data === 'string' ? res.Data : JSON.stringify(res.Data, null, 2), 'utf-8');
 }
 
-/** Import tags from a CSV file */
-export async function importTagsCsv(deviceName: string, tableName: string, filePath: string): Promise<void> {
-    await client.post(`/api/devices/${enc(deviceName)}/tag-tables/${enc(tableName)}/actions/import-csv-sync`, { filePath: filePath });
+/**
+ * Imports tags from a CSV file. Without `overwrite`, one tag already in the table refuses the whole file and nothing is
+ * written ({@link isExistingTagsRefusal}); with it, the tags of the same name are replaced and no other tag is deleted.
+ */
+export async function importTagsCsv(deviceName: string, tableName: string, filePath: string, overwrite = false): Promise<void> {
+    await client.post(`/api/devices/${enc(deviceName)}/tag-tables/${enc(tableName)}/actions/import-csv-sync`, { filePath, overwrite });
 }
 
-/** Import tags from an XLSX file */
+/**
+ * Imports tags from an XLSX file and replaces the tags of the same name; no other tag is deleted. The caller must ask the
+ * user first: T-IA Connect 3.0.0 always replaces, and later versions refuse the whole file (`already_exists`) unless
+ * `overwrite` is sent, which this function always does.
+ */
 export async function importTagsXlsx(deviceName: string, tableName: string, filePath: string): Promise<void> {
-    await client.post(`/api/devices/${enc(deviceName)}/tag-tables/${enc(tableName)}/actions/import-xlsx-sync`, { filePath: filePath });
+    await client.post(`/api/devices/${enc(deviceName)}/tag-tables/${enc(tableName)}/actions/import-xlsx-sync`, { filePath, overwrite: true });
 }
 
 // ─── UDTs ────────────────────────────────────────────────────────

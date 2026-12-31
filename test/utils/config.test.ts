@@ -41,7 +41,7 @@ describe('API key SecretStorage', () => {
         expect(update).toHaveBeenCalledWith('apiKey', undefined, 3);
     });
 
-    it('prefers an existing secret and still clears a stale legacy setting', async () => {
+    it('uses the key just written in the user settings instead of an older stored one', async () => {
         const update = vi.fn();
         vi.spyOn(workspace, 'getConfiguration').mockReturnValue({
             get: vi.fn().mockReturnValue('legacy'),
@@ -52,9 +52,42 @@ describe('API key SecretStorage', () => {
 
         await initializeApiKeyStorage(context);
 
+        expect(getApiKey()).toBe('legacy');
+        expect(context.secrets.store).toHaveBeenCalledWith('tiaConnect.apiKey', 'legacy');
+        expect(update).toHaveBeenCalledWith('apiKey', undefined, 1);
+    });
+
+    it('keeps the key entered after a settings key that could not be erased', async () => {
+        vi.spyOn(workspace, 'getConfiguration').mockReturnValue({
+            get: vi.fn().mockReturnValue('old'),
+            inspect: vi.fn().mockReturnValue({ globalValue: 'old' }),
+            update: vi.fn().mockRejectedValue(new Error('unsaved changes')),
+        } as any);
+        const context = createContext();
+        await initializeApiKeyStorage(context);
+        expect(getApiKey()).toBe('old');
+
+        await setApiKey('new');
+        await initializeApiKeyStorage(context);
+        expect(getApiKey()).toBe('new');
+
+        await setApiKey('');
+        await initializeApiKeyStorage(context);
+        expect(getApiKey()).toBe('');
+    });
+
+    it('never lets a workspace replace the stored key', async () => {
+        vi.spyOn(workspace, 'getConfiguration').mockReturnValue({
+            get: vi.fn().mockReturnValue('from-shared-folder'),
+            inspect: vi.fn().mockReturnValue({ workspaceValue: 'from-shared-folder' }),
+            update: vi.fn(),
+        } as any);
+        const context = createContext('secret-value');
+
+        await initializeApiKeyStorage(context);
+
         expect(getApiKey()).toBe('secret-value');
         expect(context.secrets.store).not.toHaveBeenCalled();
-        expect(update).toHaveBeenCalled();
     });
 
     it('stores and deletes opaque keys without normalization', async () => {

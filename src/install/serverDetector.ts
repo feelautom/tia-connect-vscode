@@ -1,37 +1,58 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { getServerUrl, getApiKey, setApiKey } from '../utils/config';
+import { getServerUrl } from '../utils/config';
 import { log } from '../views/outputChannel';
 import { getClientIdentityHeaders } from '../api/clientIdentity';
 import { trackTelemetry } from '../telemetry/telemetry';
 
+/** Entry of the instance registry, as T-IA Connect writes it. */
 export interface InstanceInfo {
     Pid: number;
     Port: number;
     Url: string;
     InstanceId?: string;
     ProjectName?: string;
+    /** "Broker" for the address clients must use; project processes have another role. Absent before 3.x. */
+    Role?: string;
+    Timestamp?: string;
 }
 
 /**
  * Reads the instance registry file written by T-IA Connect on startup.
  * Located at %APPDATA%\FeelAutomCorp\T-IA-Connect\instances.json
- * Returns the first live instance found, or null.
+ * Processes that ended without cleaning the file are ignored and the broker is preferred, because project
+ * processes serve only their own project. The registry address is a listening pattern such as "http://+:9000/",
+ * which no client can open: the returned Url is always the local address of that port.
+ * Returns null when nothing usable is listed.
  */
 export function discoverRunningInstance(): InstanceInfo | null {
     try {
         const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
         const filePath = path.join(appData, 'FeelAutomCorp', 'T-IA-Connect', 'instances.json');
         if (!fs.existsSync(filePath)) return null;
-        const raw = fs.readFileSync(filePath, 'utf-8');
+        const raw = fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '');
         const instances = JSON.parse(raw) as InstanceInfo[];
-        if (!Array.isArray(instances) || instances.length === 0) return null;
-        const instance = instances[0];
-        log(`Instance registry: found instance on port ${instance.Port} (PID ${instance.Pid})`);
-        return instance;
+        if (!Array.isArray(instances)) return null;
+        const instance = instances
+            .filter(item => Number.isInteger(item?.Port) && item.Port > 0 && item.Port < 65536 && isProcessAlive(item.Pid))
+            .sort((a, b) => Number(b.Role === 'Broker') - Number(a.Role === 'Broker')
+                || String(b.Timestamp ?? '').localeCompare(String(a.Timestamp ?? '')))[0];
+        if (!instance) return null;
+        return { ...instance, Url: `http://localhost:${instance.Port}` };
     } catch {
         return null;
+    }
+}
+
+/** Tells whether a process exists, without touching it. EPERM means that it exists under another account. */
+function isProcessAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) { return false; }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM';
     }
 }
 
@@ -50,10 +71,22 @@ export interface ServerStatus {
     exePath?: string;
 }
 
-/** Detect whether T-IA Connect server is running and/or installed */
+/**
+ * Silent detection used by the first-run path every few seconds: no log, no telemetry, no key sent. The server also
+ * counts as running when it answers on another local port, which the connect command then offers to use.
+ */
+export async function probeServer(): Promise<ServerStatus> {
+    let running = await isServerRunning();
+    if (!running) {
+        const instance = discoverRunningInstance();
+        running = instance !== null && await isServerRunning(instance.Url);
+    }
+    return { running, ...isServerInstalled() };
+}
+
+/** Detect whether T-IA Connect server is running and/or installed, and record the result once at start-up. */
 export async function detectServer(): Promise<ServerStatus> {
-    const running = await isServerRunning();
-    const { installed, exePath } = isServerInstalled();
+    const { running, installed, exePath } = await probeServer();
 
     log(`Server detection: running=${running}, installed=${installed}${exePath ? ` (${exePath})` : ''}`);
 
@@ -67,15 +100,19 @@ export async function detectServer(): Promise<ServerStatus> {
     return { running, installed, exePath };
 }
 
-/** Ping the server health endpoint */
-export async function isServerRunning(): Promise<boolean> {
-    const url = getServerUrl().replace(/\/+$/, '');
+/**
+ * Asks the public ping address of T-IA Connect. /api/health is not used: it needs a key and a project.
+ * No key is sent. Any error, timeout (3 s) or redirect means "not running".
+ */
+export async function isServerRunning(serverUrl = getServerUrl()): Promise<boolean> {
+    const url = serverUrl.replace(/\/+$/, '');
     try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 3000);
 
-        const resp = await fetch(`${url}/api/health`, {
+        const resp = await fetch(`${url}/api/health/ping`, {
             headers: getClientIdentityHeaders(),
+            redirect: 'error',
             signal: controller.signal,
         });
         clearTimeout(timeout);
@@ -119,61 +156,4 @@ export function isServerInstalled(): { installed: boolean; exePath?: string } {
     }
 
     return { installed: false };
-}
-
-/** Fetch the API key from the local server (localhost-only endpoint, no auth required).
- *  Stores it in VS Code SecretStorage if the current key is empty or different. */
-export async function fetchLocalApiKey(): Promise<boolean> {
-    const url = getServerUrl().replace(/\/+$/, '');
-    if (!isLoopbackServerUrl(url)) {
-        log('Local API key request refused: server URL is not loopback.');
-        return false;
-    }
-    try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3000);
-
-        const resp = await fetch(`${url}/api/auth/local-key`, {
-            headers: getClientIdentityHeaders(),
-            signal: controller.signal,
-        });
-        clearTimeout(timeout);
-
-        if (!resp.ok) {
-            log(`Failed to fetch local API key: HTTP ${resp.status}`);
-            return false;
-        }
-
-        const body = await resp.json() as Record<string, unknown>;
-        // Handle nested response format: { response: { data: { apiKey } } } or flat { apiKey }
-        const nested = (body.response as Record<string, unknown>)?.data as Record<string, string> | undefined;
-        const flat = body as Record<string, string>;
-        const key = nested?.apiKey || nested?.ApiKey || flat.apiKey || flat.ApiKey;
-        if (!key) {
-            log('Local API key endpoint returned empty key.');
-            return false;
-        }
-
-        const currentKey = getApiKey();
-        if (currentKey !== key) {
-            await setApiKey(key);
-            log('API key auto-configured from local server.');
-        }
-        return true;
-    } catch {
-        // Endpoint not available (older server version)
-        return false;
-    }
-}
-
-/** Only the literal loopback hosts may use the unauthenticated local-key endpoint. */
-export function isLoopbackServerUrl(value: string): boolean {
-    try {
-        const parsed = new URL(value);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') { return false; }
-        if (parsed.username !== '' || parsed.password !== '') { return false; }
-        return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
-    } catch {
-        return false;
-    }
 }

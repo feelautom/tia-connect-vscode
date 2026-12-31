@@ -31,7 +31,8 @@ async function main() {
     const extensionDevelopmentPath = path.resolve(__dirname, '..', '..');
     const extensionTestsPath = path.resolve(__dirname, 'suite', 'index.cjs');
     const version = process.env.VSCODE_TEST_VERSION || 'stable';
-    const locale = process.env.VSCODE_TEST_LOCALE || 'en';
+    const locale = process.argv.find(argument => argument.startsWith('--locale='))?.slice('--locale='.length)
+        || process.env.VSCODE_TEST_LOCALE || 'en';
     const untrusted = process.argv.includes('--untrusted');
     const workspacePath = path.resolve(__dirname, 'untrusted-workspace');
     const isolatedUserData = path.resolve(__dirname, '..', '..', '.vscode-test', `untrusted-user-${process.pid}`);

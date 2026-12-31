@@ -9,7 +9,8 @@ import { isWorkspaceTrusted } from '../security/workspaceTrust';
 
 /**
  * Ensures .vscode/mcp.json contains the T-IA Connect MCP server entry.
- * Called when a project is loaded so GitHub Copilot Chat can use TIA tools.
+ * Called when a project is loaded, for the AI assistants that read this file. The GitHub Copilot agent of VS Code
+ * received none of its tools (VS Code 1.151.1).
  */
 export async function ensureMcpConfig(): Promise<void> {
     if (!isWorkspaceTrusted()) { return; }

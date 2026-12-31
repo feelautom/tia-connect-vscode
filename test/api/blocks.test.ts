@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { normalizeCompilationResult, flattenMessages, mapState } from '../../src/api/blocks';
+import { describe, it, expect, vi } from 'vitest';
+import { getBlockDetails, normalizeCompilationResult, flattenMessages, mapState } from '../../src/api/blocks';
+import { stubServer } from '../connection/helpers';
 
 describe('mapState', () => {
     it('maps "error" to Error', () => {
@@ -177,5 +178,74 @@ describe('normalizeCompilationResult', () => {
         };
         const result = normalizeCompilationResult(data);
         expect(result.Success).toBe(false);
+    });
+});
+
+describe('compilation of a device', () => {
+    // Shape of T-IA Connect 3.0.314 for PLC_1 on 30/12/2026: one closing line for the hardware, one for the program.
+    const fault = { Description: 'Inputs or outputs are used that do not exist in the configured hardware.', State: 'Warning', Path: 'PLC_1' };
+    const closing = (path: string, state = 'Warning', text = 'Compiling finished (errors: 0; warnings: 1)') => ({ Description: text, State: state, Path: path });
+    const answer = (counts: object, messages: unknown[]) => normalizeCompilationResult({ State: 'Warning', ErrorCount: 0, WarningCount: 0, ...counts, Messages: messages });
+
+    it('leaves the closing line of each part out of the list and of the count', () => {
+        const result = answer({ WarningCount: 4 }, [fault, closing('PLC_1/Hardware'), { ...fault, Path: 'PLC_1/Hardware' }, closing('PLC_1')]);
+        expect(result.WarningCount).toBe(2);
+        expect(result.Messages.map(m => m.Description)).toEqual([fault.Description, fault.Description]);
+    });
+
+    it.each(['Übersetzen beendet (Fehler: 0; Warnungen: 1)', 'Compilation terminée (erreurs : 0 ; avertissements : 1).'])(
+        'recognizes the closing line in the language of TIA Portal, for a device and for a block: %s', text => {
+            expect(answer({ WarningCount: 2 }, [fault, closing('PLC_1', 'Warning', text)]).WarningCount).toBe(1);
+            expect(normalizeCompilationResult({ CompileSuccess: true, Errors: [], Warnings: [fault.Description, text] }).WarningCount).toBe(1);
+        });
+
+    it('never hides a fault that ends with its position, for a device and for a block', () => {
+        const at = 'Syntax error (Line: 12; Col: 3)';
+        expect(answer({ State: 'Error', ErrorCount: 2 }, [{ ...fault, State: 'Error' }, closing('PLC_1', 'Error', at)])).toMatchObject({ ErrorCount: 2 });
+        const block = normalizeCompilationResult({ CompileSuccess: false, Errors: ['Tag not defined.', at], Warnings: [] });
+        expect(block.Messages.map(m => m.Description)).toContain(at);
+    });
+
+    it('keeps the closing line of level Info of a device, which counts nothing', () => {
+        const result = answer({ WarningCount: 1 }, [fault, { ...fault, State: 'Information' }, closing('PLC_1', 'Information')]);
+        expect(result.WarningCount).toBe(1);
+        expect(result.Messages).toHaveLength(3);
+    });
+
+    it('keeps a fault that only looks like a closing line', () => {
+        const faults = ['Error (1)', 'Tag "A" not defined (line: 3)', 'Wrong range (min: 0; max: 5) of iSpeed'].map(Description => ({ ...fault, Description }));
+        expect(answer({ WarningCount: 3 }, [...faults, closing('PLC_1')]).Messages).toHaveLength(3);
+    });
+
+    it('keeps a closing line that is the only trace of its level, and stays a failure', () => {
+        const result = answer({ State: 'Error', ErrorCount: 1, WarningCount: 1 }, [fault, closing('PLC_1', 'Error', 'Compiling finished (errors: 1; warnings: 1)')]);
+        expect(result).toMatchObject({ Success: false, ErrorCount: 1, WarningCount: 1 });
+        expect(result.Messages).toHaveLength(2);
+    });
+});
+
+describe('content of a block', () => {
+    it('asks T-IA Connect to keep the exact name of each parameter', async () => {
+        const { calls } = stubServer({ '/api/devices/PLC_1/blocks/Main/content': { body: { success: true, data: { networks: [{ parameters: { EN: 'a', iSpeed: 'b' } }] } } } });
+        const details = await getBlockDetails('PLC_1', 'Main');
+        expect(calls).toHaveLength(1);
+        expect(details.Networks[0].Parameters).toEqual({ EN: 'a', iSpeed: 'b' });
+        vi.unstubAllGlobals();
+    });
+});
+
+describe('compilation of one block', () => {
+    // Answer of T-IA Connect 3.0.314 for FB_Motor on 30/12/2026: TIA Portal ends its list with its own count.
+    const closing = 'Compiling finished (errors: 0; warnings: 1)';
+
+    it('counts the warnings of TIA Portal, not its closing line', () => {
+        const result = normalizeCompilationResult({ CompileSuccess: true, Errors: [], Warnings: ['Inputs or outputs are used that do not exist in the configured hardware.', closing] });
+        expect(result).toMatchObject({ Success: true, ErrorCount: 0, WarningCount: 1 });
+        expect(result.Messages.map(message => message.Description)).not.toContain(closing);
+    });
+
+    it('keeps the closing line when nothing else explains a failure', () => {
+        const only = 'Compiling finished (errors: 1; warnings: 0)';
+        expect(normalizeCompilationResult({ CompileSuccess: false, Errors: [only] })).toMatchObject({ Success: false, ErrorCount: 1, Messages: [{ Description: only }] });
     });
 });

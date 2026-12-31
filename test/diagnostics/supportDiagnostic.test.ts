@@ -69,11 +69,10 @@ describe('support diagnostic privacy', () => {
             }),
         }));
 
-        const snapshot = await collectSupportDiagnostic({ isAuthenticated: async () => true });
+        const snapshot = await collectSupportDiagnostic();
         const report = formatSupportDiagnostic(snapshot);
 
         expect(snapshot).toMatchObject({
-            oauthAuthenticated: 'yes',
             apiKeyConfigured: 'yes',
             desktopInstalled: 'yes',
             safeEndpoint: 'http://localhost:9000',
@@ -92,6 +91,17 @@ describe('support diagnostic privacy', () => {
             expect(report).not.toContain(forbidden);
         }
         vi.unstubAllGlobals();
+    });
+
+    it('stays available in a folder that is not trusted, without using the key', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{}' }));
+        (workspace as any).isTrusted = false;
+        try {
+            expect(await collectSupportDiagnostic()).toMatchObject({ rest: 'healthy', license: 'not_checked', licenseErrorCode: 'none' });
+        } finally {
+            (workspace as any).isTrusted = true;
+            vi.unstubAllGlobals();
+        }
     });
 
     it('reports offline and invalid configurations with bounded safe values', async () => {

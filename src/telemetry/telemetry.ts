@@ -1,14 +1,9 @@
 import * as vscode from 'vscode';
-import { getClientIdentityHeaders, getExtensionVersion } from '../api/clientIdentity';
-import { getApiKey, getServerUrl } from '../utils/config';
-
-export const TELEMETRY_ENDPOINT = '/api/telemetry/client-events';
+import { getExtensionVersion } from '../api/clientIdentity';
 
 export type TelemetryEventName =
     | 'VSCode_ExtensionActivated'
     | 'VSCode_ExtensionDeactivated'
-    | 'VSCode_AuthSucceeded'
-    | 'VSCode_AuthFailed'
     | 'VSCode_DesktopDetected'
     | 'VSCode_DesktopConnected'
     | 'VSCode_DesktopConnectionFailed'
@@ -61,20 +56,6 @@ interface TelemetryPayload extends TelemetryProperties {
     vscodeVersion: string;
 }
 
-const EVENT_NAMES = new Set<TelemetryEventName>([
-    'VSCode_ExtensionActivated',
-    'VSCode_ExtensionDeactivated',
-    'VSCode_AuthSucceeded',
-    'VSCode_AuthFailed',
-    'VSCode_DesktopDetected',
-    'VSCode_DesktopConnected',
-    'VSCode_DesktopConnectionFailed',
-    'VSCode_CommandExecuted',
-    'VSCode_SignalRConnected',
-    'VSCode_SignalRFailed',
-    'VSCode_McpConfigured',
-    'VSCode_McpConfigurationFailed',
-]);
 const MODES = new Set<TelemetryMode>(['REST', 'MCP', 'SignalR']);
 const COMMAND_CATEGORIES = new Set<CommandCategory>([
     'auth', 'blocks', 'copilot', 'health', 'hmi', 'jobs', 'licensing',
@@ -85,43 +66,16 @@ const ERROR_CODES = new Set<TelemetryErrorCode>([
     'rejected', 'timeout', 'unauthorized', 'unknown', 'unsupported',
 ]);
 
-let endpointSupported = true;
-
+/**
+ * Sends nothing. The events of 1.0.3 were never received by any T-IA Connect version and are too many (one per call);
+ * they must not start flowing the day the product gets a route. The call sites stay until the short list
+ * of messages that replaces them is approved.
+ */
 export async function trackTelemetry(
-    eventName: TelemetryEventName,
-    properties: TelemetryProperties = {},
+    _eventName: TelemetryEventName,
+    _properties: TelemetryProperties = {},
 ): Promise<void> {
-    if (!endpointSupported) { return; }
-
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    try {
-        if (!EVENT_NAMES.has(eventName)) { return; }
-        const payload = buildTelemetryPayload(eventName, properties);
-        const apiKey = getApiKey();
-        const controller = new AbortController();
-        timeout = setTimeout(() => controller.abort(), 1000);
-        const headers: Record<string, string> = {
-            ...getClientIdentityHeaders(),
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        };
-        if (apiKey) { headers['X-API-Key'] = apiKey; }
-
-        const response = await fetch(`${getServerUrl().replace(/\/+$/, '')}${TELEMETRY_ENDPOINT}`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(payload),
-            signal: controller.signal,
-        });
-
-        if (response.status === 404 || response.status === 405 || response.status === 501) {
-            endpointSupported = false;
-        }
-    } catch {
-        // Best effort only: telemetry must never affect extension behavior.
-    } finally {
-        if (timeout) { clearTimeout(timeout); }
-    }
+    // Intentionally empty.
 }
 
 export function buildTelemetryPayload(
@@ -180,10 +134,6 @@ export function normalizeTelemetryError(error: unknown): TelemetryErrorCode {
     if (message.includes('rate limit') || message.includes('quota')) { return 'rate_limited'; }
     if (message.includes('invalid json') || error instanceof SyntaxError) { return 'invalid_response'; }
     return 'rejected';
-}
-
-export function resetTelemetrySupportForTests(): void {
-    endpointSupported = true;
 }
 
 function boundDuration(value: number): number {

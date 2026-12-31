@@ -1,4 +1,6 @@
-# Roadmap — T-IA Connect for VS Code
+# Roadmap : T-IA Connect for VS Code
+
+> Document historique. Les lignes ci-dessous gardent la trace de ce qui a ete fait a l'epoque. Ont depuis ete retires : la connexion au compte du site (OAuth, polling, `/api/auth/*`, `/api/account/profile`), la lecture automatique de la cle (`/api/auth/local-key`), les commandes HMI, la webview des resultats de test (remplacee par l'explorateur de tests de VS Code) et l'envoi de telemetrie. L'etat actuel est decrit dans [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Phase 1 — MVP (Edition SCL/STL + Compilation)
 

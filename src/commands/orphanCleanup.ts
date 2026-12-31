@@ -5,7 +5,8 @@
 
 import * as vscode from 'vscode';
 import { registerWorkspaceCommand } from '../security/workspaceTrust';
-import { vcsGetStatus } from '../api/sourceControl';
+import { vcsExportPreview, vcsGetStatus } from '../api/sourceControl';
+import { pollJob } from '../api/jobs';
 import { getProjectOverview } from '../api/project';
 import { VcsFileChange } from '../api/types';
 import { log } from '../views/outputChannel';
@@ -76,6 +77,11 @@ export function registerOrphanCleanupCommands(context: vscode.ExtensionContext):
     );
 }
 
+/**
+ * Lists the elements that are still in source control but no longer in TIA Portal. The state of source control only
+ * follows TIA Portal after a detection of changes, so one is run first: without it, a block deleted since the last
+ * version would be answered by "none". Nothing is deleted here, neither in TIA Portal nor in source control.
+ */
 async function detectOrphansCommand(): Promise<void> {
     try {
         const overview = await getProjectOverview();
@@ -86,13 +92,21 @@ async function detectOrphansCommand(): Promise<void> {
             return;
         }
 
-        const status = await vcsGetStatus();
-        if (!status.IsInitialized) {
+        if (!(await vcsGetStatus()).IsInitialized) {
             vscode.window.showWarningMessage(
                 vscode.l10n.t('VCS not initialized. Initialize the repository first.')
             );
             return;
         }
+
+        const jobId = await vcsExportPreview();
+        const result = await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Exporting project...') },
+            () => pollJob(jobId),
+        );
+        if (result.Status === 'Failed') { throw new Error(result.Error || result.Message); }
+        const status = await vcsGetStatus();
+        void vscode.commands.executeCommand('tiaConnect.vcsRefresh');
 
         // Find stale VCS entries (removed from TIA, still tracked in VCS)
         const stale = findStaleVcsEntries(status.Changes);
@@ -107,7 +121,7 @@ async function detectOrphansCommand(): Promise<void> {
         // Show QuickPick with orphan items
         const items = stale.map(o => ({
             label: `$(warning) ${o.name}`,
-            description: `${o.domain} — ${o.deviceName}`,
+            description: `${o.domain}: ${o.deviceName}`,
             detail: vscode.l10n.t('This element was removed from TIA Portal but still exists in source control.'),
             orphan: o,
             picked: true,

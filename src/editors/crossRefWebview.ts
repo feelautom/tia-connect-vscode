@@ -3,15 +3,28 @@ import { getCrossReferences } from '../api/blocks';
 import { CrossReferenceResult } from '../api/types';
 import { log, logError } from '../views/outputChannel';
 import { createWebviewWithHeartbeat } from '../utils/webviewHelper';
+import { openOnce, tabKey } from '../utils/singleOpening';
 
 const openPanels = new Map<string, vscode.WebviewPanel>();
 
-export async function openCrossRefWebview(
+/** Opens the cross-references of a block in a tab, or brings its open tab to the front. A double-click opens a single tab. */
+export function openCrossRefWebview(
     deviceName: string,
     blockName: string,
 ): Promise<void> {
-    const panelKey = `xref:${deviceName}:${blockName}`;
+    const panelKey = tabKey('xref', deviceName, blockName);
+    return openOnce(panelKey, () => showCrossRefPanel(panelKey, deviceName, blockName));
+}
 
+/**
+ * Reveals the open tab, or loads the data and creates the tab. Data that cannot be read gives a tab with the reason; a
+ * tab VS Code cannot display is reported by the helper and not kept.
+ */
+async function showCrossRefPanel(
+    panelKey: string,
+    deviceName: string,
+    blockName: string,
+): Promise<void> {
     const existing = openPanels.get(panelKey);
     if (existing) {
         existing.reveal(vscode.ViewColumn.Beside);

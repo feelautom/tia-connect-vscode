@@ -1,0 +1,90 @@
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "Name": "Main",
+    "BlockType": "OB",
+    "Number": 1,
+    "ProgrammingLanguage": "LAD",
+    "MemoryLayout": "Optimized",
+    "Title": "\"Main Program Sweep (Cycle)\"",
+    "Author": "",
+    "Version": "",
+    "SecondaryType": "ProgramCycle",
+    "IsProtected": false,
+    "IsKnowHowProtected": false,
+    "ContentHiddenByKnowHowProtection": false,
+    "ContentHiddenReason": null,
+    "NeedsCompilation": false,
+    "IsPartial": false,
+    "UnavailableFields": [],
+    "PartialFailureReasonCode": null,
+    "Interface": [
+      {
+        "Name": "Initial_Call",
+        "DataType": "Bool",
+        "Section": "Input",
+        "InitialValue": null,
+        "Comment": "Initial call of this OB",
+        "Retain": false,
+        "Accessibility": null,
+        "IsInformative": true
+      },
+      {
+        "Name": "Remanence",
+        "DataType": "Bool",
+        "Section": "Input",
+        "InitialValue": null,
+        "Comment": "=True, if remanent data are available",
+        "Retain": false,
+        "Accessibility": null,
+        "IsInformative": true
+      }
+    ],
+    "Networks": [
+      {
+        "Number": 1,
+        "Title": "Conveyor control",
+        "Comment": "Call of FB_Conveyor through its instance DB_Conveyor",
+        "Language": "LAD",
+        "Code": null,
+        "Parts": [
+          {
+            "UId": "24",
+            "Type": "Call",
+            "BlockName": "FB_Conveyor",
+            "BlockType": "FB",
+            "Instance": "DB_Conveyor",
+            "InstanceScope": "GlobalVariable",
+            "Parameters": {
+              "Start": "Conveyor_Start",
+              "Stop": "Conveyor_Stop",
+              "Motor": "Conveyor_Motor"
+            },
+            "inputs": [
+              {
+                "pin": "en",
+                "powerrail": true
+              },
+              {
+                "pin": "Start",
+                "operand": "Conveyor_Start",
+                "isGlobal": true
+              },
+              {
+                "pin": "Stop",
+                "operand": "Conveyor_Stop",
+                "isGlobal": true
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "RawXml": null,
+    "SourceText": null,
+    "GraphData": null,
+    "SupervisionCount": null,
+    "InterfaceSnapshotCount": null
+  }
+}

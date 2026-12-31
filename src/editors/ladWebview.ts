@@ -3,19 +3,33 @@ import { getBlockDetails } from '../api/blocks';
 import { renderBlockToHtml } from './ladRenderer';
 import { log, logError } from '../views/outputChannel';
 import { createWebviewWithHeartbeat } from '../utils/webviewHelper';
+import { openOnce, tabKey } from '../utils/singleOpening';
 
 const openPanels = new Map<string, vscode.WebviewPanel>();
 
 /**
- * Open a LAD/FBD/GRAPH block in a Webview panel with SVG rendering.
+ * Opens a LAD/FBD/GRAPH block in a Webview panel with SVG rendering, or brings its open panel to the front.
+ * A double-click opens a single tab, and a block whose opening failed can be opened again.
  */
-export async function openLadWebview(
+export function openLadWebview(
     deviceName: string,
     blockName: string,
     language: string,
 ): Promise<void> {
-    const panelKey = `${deviceName}:${blockName}`;
+    const panelKey = tabKey('lad', deviceName, blockName);
+    return openOnce(panelKey, () => showLadPanel(panelKey, deviceName, blockName, language));
+}
 
+/**
+ * Reveals the panel of the block, or loads the block and creates its panel. A block that cannot be read gives a panel
+ * with the reason; a panel VS Code cannot display is reported by the helper and not kept.
+ */
+async function showLadPanel(
+    panelKey: string,
+    deviceName: string,
+    blockName: string,
+    language: string,
+): Promise<void> {
     // Reuse existing panel if open
     const existing = openPanels.get(panelKey);
     if (existing) {
